@@ -113,7 +113,7 @@ void main(){
   float rm = max(vRA, vRB);
   float R = rm*1.2 + 1.5*uDpr + (aP.z > 0. ? 9.*uDpr*aP.z : 0.);
   R = max(R, rm + vHaloW + 1.5*uDpr);
-  if (aQ.y > 0.) R = max(R, rm*2.4 + 3.*uDpr);
+  if (aQ.y > 0.) R = max(R, max(rm*2., 3.2*uDpr) + 1.5*uDpr);
   int i = gl_VertexID;
   vec2 base = (i < 2) ? pa - dir*R : pb + dir*R;
   vec2 p = base + nrm*R*((i == 0 || i == 2) ? -1. : 1.);
@@ -150,8 +150,8 @@ void main(){
   vec4 col = mix(vCA, vCB, t);
   float a = col.a*cov*(vFlat > .5 ? 1. : ink);
   if (vUnder > 0.) {   // soft underlay: the outline keeps its body when its face turns edge-on
-    float ru = max(r*1.8, 2.8*uDpr);
-    a = max(a, col.a*vUnder*.24*(1. - smoothstep(ru - 1.5*uDpr, ru, d0)));
+    float ru = max(r*2., 3.2*uDpr);
+    a = max(a, col.a*vUnder*.28*(1. - smoothstep(ru - 1.5*uDpr, ru, d0)));
   }
   if (vGlow > 0.) a = max(a, col.a*vGlow*.34*exp(-max(d-r,0.)*max(d-r,0.)/(26.*uDpr*uDpr)));
   float fade = mix(vFA, vFB, t);

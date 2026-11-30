@@ -42,21 +42,52 @@ time, dt, still }`: `time` is the idle clock (frozen by `?still=1`), `dt` real f
 
 ## Renderer (`engine/render.ts`)
 `begin/end` are called by the loop; plates only draw. `r.camera({ yaw, pitch, dist, target?, fov? = 30,
-viewport? (fractions, top-left), inset? })` starts a view; `r.cameraOpts` is the last one.
-`r.line(a, b, style)`, `r.lines(xyzPairs, style, perVertexRGBA?)`. `LineStyle = { color, width (CSS px at
-the target distance), dash?, glow?, occlude? (hidden by hatched solids), flat? (no depth falloff) }`. Lines
-thin and fade toward paper with distance, have round caps, AA and a slight hand wobble.
-`r.mesh(positions, normals | null, { color, hatch?, wash? })`: hatched solid (screen-space hatching by light,
-ink outline from normal/depth edges) or multiply wash (depth-tested, order-free). `r.dot(p, radiusPx, color)`,
-`r.ground(y, size)`, `r.toScreen(p)` → CSS px or null, `r.night(t)` (the loop sets it from `plate.night`).
-`palette { paper, paperDeep, ink, inkSoft, ana, kata, gold, wash, night }`, `wColor(w)` (±0.6 = full colour),
-`mix`, `withAlpha`. Draw everything in paper colours: night is one remap at the end (+ bloom only when > 0).
-Cost: the 120-cell (1200 edges) with its slice runs at 60 fps at 1920×1200 on Set, < 1 ms JS per frame.
+viewport? (fractions, top-left), inset?, overlay? })` starts a view; `r.cameraOpts` is the last one, `r.eye` its eye.
+- **Views.** Each view clears its own depth in its rectangle, so geometry in one view never hides or clips
+  another; later views paint over earlier ones where they overlap. Calling `camera()` again with the same
+  camera and viewport as an earlier plain view (as `inset()` and `drawGizmo` do to restore) continues that view.
+  `inset: true` blanks its rectangle to paper and is composed last; `overlay: true` is composed last with its
+  own depth but does not blank (a strip of swatches over the main figure). Viewport edges are rounded per edge,
+  so adjacent viewports neither overlap nor gap.
+- **Lines.** `r.line(a, b, style)`, `r.lines(xyzPairs, style, perVertexRGBA?)`. `LineStyle = { color, width (CSS px
+  at the target distance), dash?, glow?, occlude? (hidden by this view's hatched solids), flat? (no depth falloff),
+  halo?, underlay? }`. Lines thin and fade toward paper with distance, have round caps, AA and a slight hand
+  wobble. Dashes are never shorter than 3× the width (kata stays readable without colour). `halo` (0..1): a
+  paper band under the line that cuts farther lines (the engraver's gap); consecutive halo calls form a run that
+  is drawn far to near, and such edges also recede toward paper with depth and fade when foreshortened to a few
+  px. `underlay` (0..1): a soft wider band of the line's colour, default 1 for `palette.gold` lines, so a
+  highlighted outline keeps its weight edge-on. `occlude` lines sit a hair in front of their faces (no z-fight).
+- **Solids.** `r.mesh(positions, normals | null, { color, hatch?, wash?, anchor? })`. Hatching is engraved on the
+  surface, not the screen: `anchor: 'face'` (default) gives each planar face (consecutive coplanar triangles) a
+  frame from its first triangle, so lines ride a rigid solid as it turns and moves, and neighbouring faces take
+  different directions; `anchor: 'world'` takes the direction from the face normal and positions in world space
+  (sections that grow or change shape; `drawSlice` uses it). Meshes with smooth per-vertex normals are hatched
+  by fixed world planes. Pitch stays 4-6 px at any distance (nested line levels, fwidth AA); tone is line weight,
+  a second set across in shade, a third in the deepest. Outlines come from an RGBA16F normal + linear-depth
+  buffer (exact texel reads; normal difference and a second difference of 1/z, so oblique faces near the camera
+  draw no false contours). Keep triangle order stable between frames, or face anchoring jumps.
+  Washes multiply, are depth-tested against hatched solids only and order-free; at night they fade to 40 %.
+- **Ground.** `r.ground(y, size)`: drawn first, never writes depth, so it hides nothing: washes, solids and
+  `occlude` lines below it still show (a shadow that dips under the floor is whole).
+- `r.dot(p, radiusPx, color)`, `r.toScreen(p)` → CSS px or null, `r.night(t)` (the loop sets it from `plate.night`).
+- **Palette.** `palette { paper, paperDeep, ink, inkSoft, ana #C45500, kata #0072B2, gold #A78026, wash, night,
+  anaText #AD4D00, kataText #006EAC, goldText #83651E }` (line colours pass 3:1 on paper; the `*Text` variants
+  4.5:1 for small text). `wColor(w)` (±0.6 = full colour), `mix`, `withAlpha`. Draw everything in paper colours.
+- **Night.** One remap at the end: each pixel is read as paper + ink + one of ana/kata/gold and each part
+  replaced by its night ink (ink → cream, ana → vermilion `#F47548`, kata → blue `#6FBBF4`, gold → `#E8C56C`), so
+  hues survive blends and glow. Bloom is capped and screen-blended (halation, not neon), only when night > 0.
+- **Paper.** Fibres, tooth and vignette are static (no grain flicker).
+Cost (Radeon 890M, 1920×1200, `GPU=1`): the 120-cell and 600-cell night views hold 60 fps (vsync); uncapped,
+the 120-cell renders at several hundred fps.
 
 ## Helpers (`engine/draw4.ts`, `engine/helpers.ts`)
-- `drawPolytope(r, p, rot, { mode, d, scale, offset, width, color, dash, wFull, alpha, glow, occlude })`:
-  edges split at w = 0, coloured by w, kata dashed. Returns projected `V3[]` (for dots and labels).
-- `drawSlice(r, sliceW(...), { color, wash, outline, width, offset, scale })`: hatched section + occluded outline.
+- `drawPolytope(r, p, rot, { mode, d, scale, offset, width, color, dash, wFull, alpha, glow, occlude, halo, underlay })`:
+  edges split at w = 0, coloured by w, kata dashed, drawn far to near with a paper halo (`halo` default 1 for
+  more than 100 edges, 0.6 otherwise; 0 = off). Returns projected `V3[]` (for dots and labels).
+- `drawSlice(r, sliceW(...), { color, wash, outline, width, offset, scale })`: hatched section (world-anchored
+  hatching) + occluded outline.
+- `drawOutline(r, loop: V3[], style)`: a closed planar outline (a highlighted face) whose width grows with
+  obliquity (up to 2.4× edge-on); gold gets its underlay. Use it for "this face" outlines.
 - `drawGizmo(r, rot, { viewport?, size? })`: axis inset with ana/kata w arm; returns tip screen points for labels.
 - `OrbitCam`: `update(input, dt, idleSpin)`, `travel` (degrees), `resetTravel()`, `apply(r, extra?)`, `opts()`.
 - `pickDirection(r, sx, sy, origin, candidates: V3[], prev)`: index of the world direction whose on-screen
