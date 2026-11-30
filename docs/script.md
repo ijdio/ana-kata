@@ -27,6 +27,7 @@ section is inked on the sheet. Inset "what the page sees": only the section, fla
 A second small inset in both scenes, "from the side": the page (or room) drawn as a line, the solid as its
 outline crossing it, so position along the hidden direction is seen as a place.
 
+(Small captions in plate I: "tip it first: X" appears if a wrong pass is undone before the cube is tipped; the section is named at the hexagon.)
 1. **say** This page is a country. Whoever lives in it knows north and south, east and west, and nothing else.
    controls: look. **done** orbited ≥ 90°.
 2. **say** A ball hangs above the page. Lower it. controls: LT lower / RT raise. **done** the ball touches the page.
@@ -58,7 +59,7 @@ shadow in the room. One face (then one cell) is outlined in gold throughout so i
    *margin* Hinton named it in 1888, spelling it *tessaract*.
    controls: look. **done** orbited ≥ 90°.
 4. **say** The inner cube is not smaller. It is farther kata. Turn it and follow the gold cube: inside comes out, outside goes in. Nothing bends.
-   *(legend: vermilion, solid: nearer the lamp, ana. Blue, dashed: farther, kata.)*
+   *(legend, top left: "ana, solid: nearer the lamp" in vermilion; "kata, dashed: farther" in blue.)*
    controls: right stick turns it through the fourth direction. **done** the gold cell has gone from inner to outer (a half turn).
 5. **say** Y brings it to rest. The triggers carry it toward the lamp and away. controls: Y, triggers. **done** rested once and moved along w.
 6. **say** Beside it, its slice: the part that is actually in the room. The shadow keeps every edge and lies about size. The slice is honest and forgets almost everything.
@@ -96,11 +97,13 @@ Y wipes the page. If nothing new prints for 25 s, the roll that would print some
 Same control as plate III: right stick chooses the edge/face to roll over, A rolls.
 
 1. **say** Ink a die and roll it across the page. Each face prints where it first lands. controls: right stick choose, A roll. **done** one roll.
-2. **say** Six squares, and the cube lies open. There are eleven ways to do it. controls: + B undo, Y wipe. **done** all six faces printed.
+2. **say** Print all six, and the cube lies open. There are eleven ways to do it. controls: + B undo, Y wipe. **done** all six faces printed.
 3. **say** Now the tesseract. It rests on one cube. Roll it over a face and the next cube prints. **done** one roll.
-4. **say** Eight cubes, and it lies open in the room. There are two hundred and sixty-one ways. **done** all eight cells printed.
+4. **say** Print all eight, and it lies open in the room. There are two hundred and sixty-one ways. **done** all eight cells printed.
 5. **say** Fold it. controls: hold RT (ana) to fold, LT to unfold. **done** folded shut: the printed boxes hinge up, ana, into the tesseract's shadow.
    *margin* One of the 261 is a cross of eight cubes. In 1954 Dalí set a crucifixion before it: *Corpus Hypercubus*.
+   If the net you folded is the cross, the margin reads: Yours is the cross: one of the 261. In 1954 Dalí set a crucifixion before it: *Corpus Hypercubus*.
+   Refused-roll captions: *(that face is already on the page)* / *(another face is printed there)* / *(it would land there turned)*.
 Close: Folded, every face of your net meets another. In this room they cannot reach. Ana, they can.
 
 ## V. The Sealed Box (moving through w)
@@ -137,7 +140,7 @@ Close: Somewhere ana of here your left hand is a right hand, seen from the other
 Epigraph: none. The paper darkens to night as the title fades.
 1. **say** Bern, 1852. Ludwig Schläfli finds all six regular shapes that four dimensions allow. The academies turn the work away. It is printed whole in 1901, after his death.
    controls: RB next. **done** moved on from the first.
-2. **say** *(a caption per shape)* five tetrahedra / eight cubes / sixteen tetrahedra / twenty-four octahedra: the one with no counterpart in any other dimension / a hundred and twenty dodecahedra / six hundred tetrahedra.
+2. **say** *(a caption per shape, as built)* five tetrahedra / eight cubes / sixteen tetrahedra / twenty-four octahedra: the one with no counterpart in any other dimension / a hundred and twenty dodecahedra / six hundred tetrahedra.
    controls: LB/RB, look. **done** all six seen.
 3. **say** Turn it. Then let it go: it will turn two ways at once, as nothing in this room can.
    controls: right stick turn, X let go (a steady double rotation, both planes at the same rate), Y rest. **done** watched the double turn for 6 s.
@@ -147,6 +150,7 @@ Epigraph: none. The paper darkens to night as the title fades.
 5. **say** In 1967 a man at Bell Labs filmed a hypercube by computer and reported that "no profound 'feeling' or insight into the fourth spatial dimension was obtained." Perhaps. But he was only watching.
    *margin* A. Michael Noll, *Communications of the ACM*, August 1967.
    **done** never; free play. Start returns to the contents.
+6. (free beat `end`) **say** Here you are not only watching. Shown after the Noll beat; Start is hinted from the first moment, and the page turns to the colophon.
 
 ## Colophon
 Abbott 1884 · Hinton 1886, 1888, 1904 · Möbius 1827 · Kant 1768 · Schläfli 1852/1901 · Zöllner 1878 · Boole Stott ·

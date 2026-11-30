@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
+    "drive": "GPU=1 node tools/drive/p12.cjs && GPU=1 node tools/drive/p34.cjs && GPU=1 node tools/drive/p567.cjs",
     "shoot": "node tools/shoot.cjs",
     "package:steamos": "bash tools/package-steamos.sh"
   },
