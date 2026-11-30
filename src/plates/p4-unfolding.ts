@@ -192,7 +192,8 @@ const plate: Plate<S> = {
         const m = s.mo; s.mo = null;
         if (!m.refused) {
           s.rolls++;
-          if (s.moPrints) c.audio.chime(b.prints.length - 1);     // a soft tone per print, rising with the count
+          c.audio.tick(); c.haptics.tick();
+          if (s.moPrints) c.audio.print(b.prints.length - 1);     // a soft dab per print, rising with the count
           if (b.full) judgeNet(s);
         }
       }

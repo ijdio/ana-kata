@@ -153,7 +153,9 @@ const plate: Plate<S> = {
           if (a > 0.7 * PI) { const t2 = Math.round(s.theta / (2 * PI)) * 2 * PI; s.theta += (t2 - s.theta) * ek(dt, 3.2); s.thetaT = s.theta; }
         }
       }
+      const held0 = s.hold;
       s.hold = s.b === 1 && fitA(s) && s.idle > 0.25 ? s.hold + dt : 0;
+      if (held0 === 0 && s.hold > 0) { c.audio.tick(); c.audio.chime(2); c.haptics.tick(); }
       for (let k = 1; k < 3; k++) c.audio.axis(k, (1 - Math.abs(Math.cos(s.phi))) * 6);
       c.audio.axis(0, (1 - Math.abs(Math.cos(s.theta))) * 3);
       c.audio.ana(0);

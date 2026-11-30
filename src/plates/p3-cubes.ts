@@ -34,8 +34,9 @@ const SAY_FETCH = 'He asked for more: to know every cube from every side, until 
 
 const foot = (st: RollState): V3 => { const c = rollCenter(st); return [c[0], c[1], c[2]]; };
 
-function arrive(s: S, c: { audio: { chime(d: number): void } }): void {
+function arrive(s: S, c: { audio: { chime(d: number): void; tick(): void }; haptics: { tick(): void } }): void {
   const here = s.st.down;
+  c.audio.tick(); c.haptics.tick();
   if (!s.met[here]) { s.met[here] = true; c.audio.chime(s.met.filter(Boolean).length); }
   if (s.beat === 3 && s.reqI < 3 && here === s.req[s.reqI]) { s.reqI++; if (s.reqI < 3) c.audio.chime(5 + s.reqI); }
 }

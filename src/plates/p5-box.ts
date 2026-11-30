@@ -148,7 +148,7 @@ const plate: Plate<S> = {
     }
     if (hit >= 0 && mag > 0.35) {
       s.pushT += dt; s.shiv[hit] = 1;
-      if (!s.wasHit) s.thud = 1;
+      if (!s.wasHit) { s.thud = 1; c.audio.thud(); c.haptics.thud(); }
       s.wasHit = true;
     } else s.wasHit = false;
     for (let k = 0; k < 4; k++) s.shiv[k]! *= Math.exp(-dt * 3);
