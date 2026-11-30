@@ -10,9 +10,20 @@ Contract: `docs/design.md`. Maths: `docs/maths.md`. Worked example: `src/plates/
    beat needs (beats can be jumped to with `?beat=`).
 3. `update(s, c)`: input → state, eased (`dt`). `draw(s, c)`: renderer calls and `ui.label`s. No DOM elsewhere.
 4. Beats: `{ id, say, margin?, hints, enter?, done, minTime?, free? }`. `done` must be fulfilled by playing.
-   The runner chimes, fades in the next beat, pulses the hints after 45 s, offers "A: go on" after 90 s, and
-   after the last beat adds "A: turn the page" (A is then taken by the runner). `free: true` = never done;
-   as the last beat it is free play and A turns the page at once.
+   Runner timing: `minTime` defaults to 1.5 + 0.25 s x words of `say` (max 9). When `done` holds the chime sounds
+   at once; the next beat (text, margin, scene) arrives at the later of 1.8 s after that and 1 + 0.45 s x words of
+   the current line (max 14 s) after it appeared (up to 2 s more while a stick or trigger is deflected). The
+   margin note follows its line by 1.5 s. Title card: max(4, 1.5 + 0.35 x epigraph words) s, max 9. At 35 s in a beat
+   the hints pulse once (only those marked `main: true`, else all); at 90 s "A: go on" appears.
+   **Every beat, card and plate change calls `input.latch()`** (see Input): held sticks, triggers and buttons stay
+   silent until released, so nothing carries into the next beat.
+5. Endings. `Plate.close?: string`: when the last non-free beat completes, the runner shows this line alone,
+   centred, then after ~5 s offers "A: turn the page" (A is the runner's only in this phase). Trailing free beats
+   are not entered when `close` is set; do not also keep a free `close` beat. If the last beat is `free` and its id is
+   not `'close'` (plate VII, free play) the runner leaves A to the plate; **Start** turns the page (its hint appears
+   after 12 s). A plate with neither: A turns the page after the last goal. Legacy: a last free beat with id `'close'`
+   still makes A turn the page. After the last plate, turning the page goes to the **colophon** (night fades back to
+   paper in ~1 s), whose A ("Begin again") goes to the contents.
 
 ```ts
 const plate: Plate<S> = {
@@ -55,18 +66,24 @@ Cost: the 120-cell (1200 edges) with its slice runs at 60 fps at 1920×1200 on S
 
 ## Input (`engine/input.ts`)
 `lx ly rx ry` (−1..1, radial deadzone; **ly/ry are +1 for stick up**), `lt rt` (0..1), `down(b)`,
-`pressed(b)` (one frame), `released(b)`, `any()`, `device: 'pad' | 'keys'`. Buttons
+`pressed(b)` (one frame), `released(b)`, `any()`, `device: 'pad' | 'keys'` (starts 'pad'; 'keys' only after two
+real key presses within 5 s; back to 'pad' on any pad input; `?device=keys` for development).
+`latch()`: every axis and trigger reads 0 until it has returned to rest (< 0.1), every button held now is ignored
+until released. The runner calls it at each scene change; call it yourself at your own scene changes inside a beat. Buttons
 `a b x y lb rb start select up down left right l3 r3`. Keys: WASD left stick, arrows right stick, Q/E LT/RT,
 IJKL d-pad, Space/Enter A, Backspace B, X X, R Y, [ ] LB/RB, Esc/Tab Start. Start is taken by the router
 (contents); A only while the runner shows a card, "go on" or "turn the page". X, B, Y, LB, RB reach plates.
 `inject({ lx, ly, rx, ry, lt, rt, down: [...], press: [...], clear })`: axes hold until changed.
 
 ## UI (`engine/ui.ts`)
-`ui.say(text)`, `ui.margin(text, by?)`, `ui.hints([{ key, label }])` with keys
+`ui.say(text)`, `ui.margin(text, by?, delayMs?)`, `ui.hints([{ key, label, main? }])` (`main: true` = the control that
+matters in the beat: the 35 s nudge pulses only it; a hint whose control has been used recedes to 38 % until the next beat
+or nudge) with keys
 `a b x y lb rb lb/rb lt rt lt/rt ls rs dpad updown start select` (drawn glyphs follow `input.device`),
 `ui.label(id, text, xy | null, tone?: 'ink'|'soft'|'ana'|'kata'|'gold')` (set it every frame; unset labels
 fade), `ui.frame(id, viewport | null, caption)`, `ui.title(numeral | null, title, epigraph?)`, `ui.corner(html)`,
-`ui.clear()`. Text is typeset: "quotes", 'apostrophes', -- en, --- em, ... ellipsis, `*italic*`, and the words
+`ui.clear()`, `ui.closing(text | null)`. Labels that would print over narration, the margin note or the hints fade
+automatically. Text is typeset: "quotes", 'apostrophes', -- en, --- em, ... ellipsis, `*italic*`, and the words
 ana / kata coloured and underlined (solid / dotted).
 
 ## Audio (`engine/audio.ts`)
@@ -92,14 +109,16 @@ disables. Magnitudes are starting values from `research/r3-sound-haptics.md`; un
 
 ## Pages, save, params
 Title → contents (plates I–VII by numeral; unbuilt faint and skipped, visited inked, finished with a gold
-dot; Colophon last) → plate → A turns to the next built plate. Save: localStorage `ana-kata/v1`
-`{ visited, finished, last }`. Params: `?plate=0..7|title|contents|colophon`, `&beat=k`, `&mute=1`, `&haptics=0`,
+dot; Colophon last) → plate → A turns to the next built plate; after VII the colophon. Visited plates are inked,
+unvisited pale; the selected row only gets the gold diamond. Save: localStorage `ana-kata/v1`
+`{ visited, finished, last, at? }`; `at = { plate, beat }` while a plate is being played: a reload resumes there (no card). Params: `?plate=0..7|title|contents|colophon`, `&beat=k`, `&mute=1`, `&haptics=0`,
+`&device=keys|pad`, `&fresh=1` (ignore the saved place), `&close=text` (give the opened plate that closing line, to test),
 `&still=1` (no idle motion, no title card, instant fades), `&night=1` (dev: night palette anywhere).
 
 ## Driving and screenshots
 `node tools/shoot.cjs "plate=0&beat=1&mute=1&still=1" out.png [waitMs]` (`GPU=1` for the real GPU;
 SwiftShader otherwise, so do not judge speed from it). `window.__ak`:
-`state()` → `{ page, plate, beat, beatCount, done, finished, phase, night, audio, device, save, …plate.debug(s) }`,
+`state()` → `{ page, plate, beat, beatCount, done, beatT, lineT, finished, phase ('card'|'play'|'close'), night, audio, device, save, …plate.debug(s) }`,
 `goto(plate, beat)`, `inject(input)`, `step(seconds)` (synchronous 1/60 s frames, renders the last).
 Example: `__ak.goto(0,0); __ak.inject({ lx: 1 }); __ak.step(2); __ak.state().beat // → 1`.
 DOM fades use real-time timers, so check overlay text after a short real wait, not just after `step`.
