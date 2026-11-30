@@ -3,7 +3,8 @@
 // set in their colours (ana solid, kata with a dotted rule) so the two are never told apart by hue alone.
 import type { Input } from './input';
 
-export interface Hint { key: string; label: string }
+/** `main: true` marks the one control that matters in the beat: the 35 s nudge pulses only those. */
+export interface Hint { key: string; label: string; main?: boolean }
 export type LabelTone = 'ink' | 'soft' | 'ana' | 'kata' | 'gold';
 
 const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
@@ -25,7 +26,7 @@ export function smart(text: string, opts: { anaKata?: boolean } = {}): string {
 // ---------------------------------------------------------------------------------------------- glyphs
 // Drawn controller and keyboard glyphs, as inline SVG in the current text colour.
 const svg = (w: number, body: string) =>
-  `<svg class="glyph" viewBox="0 0 ${w} 28" width="${w}" height="28" aria-hidden="true">${body}</svg>`;
+  `<svg class="glyph" viewBox="0 0 ${w} 28" aria-hidden="true">${body}</svg>`;
 const T = (x: number, y: number, s: string, size = 11) =>
   `<text x="${x}" y="${y}" font-size="${size}" text-anchor="middle" dominant-baseline="central">${s}</text>`;
 const face = (l: string) => svg(28, `<circle cx="14" cy="14" r="11"/>${T(14, 14.5, l, 12)}`);
@@ -65,6 +66,8 @@ export class UI {
   private card: HTMLElement; private sayEls: HTMLElement[]; private sayIdx = 0; private sayText = '';
   private marginEl: HTMLElement; private marginKey = '';
   private hintEl: HTMLElement; private hintKey = ''; private hintList: Hint[] = []; private hintDevice = '';
+  private useAt: (number | undefined)[] = []; private used: boolean[] = [];
+  private closerEl: HTMLElement;
   private labelLayer: HTMLElement; private labels = new Map<string, { el: HTMLElement; text: string; seen: boolean }>();
   private frames = new Map<string, { el: HTMLElement; key: string; seen: boolean }>();
   private pageEl: HTMLElement; private pageCur: HTMLElement | null = null;
@@ -79,10 +82,11 @@ export class UI {
       <div class="say"><p></p><p></p></div>
       <nav class="hints"></nav>
       <div class="pages"></div>
-      <section class="card"></section>`;
+      <section class="card"></section>
+      <section class="closer"><p></p></section>`;
     const q = (s: string) => root.querySelector(s) as HTMLElement;
     this.card = q('.card'); this.marginEl = q('.margin'); this.hintEl = q('.hints');
-    this.labelLayer = q('.labels'); this.pageEl = q('.pages'); this.cornerEl = q('.corner');
+    this.labelLayer = q('.labels'); this.pageEl = q('.pages'); this.cornerEl = q('.corner'); this.closerEl = q('.closer');
     this.sayEls = Array.from(root.querySelectorAll('.say p')) as HTMLElement[];
   }
 
@@ -111,7 +115,7 @@ export class UI {
   }
 
   /** A small italic historical note in the right margin; '' clears it. */
-  margin(text: string, by?: string): void {
+  margin(text: string, by?: string, delay = 0): void {
     const key = text + '|' + (by ?? '');
     if (key === this.marginKey) return;
     this.marginKey = key;
@@ -121,7 +125,8 @@ export class UI {
       this.marginEl.innerHTML = text ? `<p>${smart(text, { anaKata: false })}</p>${by ? `<cite>${smart(by, { anaKata: false })}</cite>` : ''}` : '';
       if (text) this.marginEl.classList.add('on');
     };
-    if (this.marginEl.innerHTML) setTimeout(show, 450); else show();
+    if (delay > 0) setTimeout(show, delay + (this.marginEl.innerHTML ? 450 : 0));
+    else if (this.marginEl.innerHTML) setTimeout(show, 450); else show();
   }
 
   /** The controls live in this beat (glyphs follow input.device). */
@@ -129,14 +134,34 @@ export class UI {
     const key = list.map((h) => h.key + ':' + h.label).join('|');
     if (key === this.hintKey) return;
     this.hintKey = key; this.hintList = list; this.hintDevice = '';
+    this.resetUse();
     this.renderHints();
+  }
+  /** Forget which controls have been used (hints return to full strength). The runner calls it at each beat. */
+  resetUse(): void { this.useAt = []; this.used = []; this.hintEl.querySelectorAll('.hint.used').forEach((e) => e.classList.remove('used')); }
+  private trackUse(): void {
+    const i = this.input; if (!i) return;
+    const ax = (...v: number[]) => v.some((x) => Math.abs(x) > 0.35);
+    const now = performance.now();
+    const els = this.hintEl.children;
+    this.hintList.forEach((h, n) => {
+      const k = h.key;
+      const b = (x: string) => i.down(x as never);
+      const on = k === 'ls' ? ax(i.lx, i.ly) : k === 'rs' ? ax(i.rx, i.ry) : k === 'lt' ? i.lt > 0.3 : k === 'rt' ? i.rt > 0.3
+        : k === 'lt/rt' ? i.lt > 0.3 || i.rt > 0.3 : k === 'lb/rb' ? b('lb') || b('rb')
+        : k === 'dpad' || k === 'updown' ? b('up') || b('down') || b('left') || b('right') : b(k);
+      const analog = k === 'ls' || k === 'rs' || k === 'lt' || k === 'rt' || k === 'lt/rt';
+      if (on) { this.useAt[n] ??= now; if (!analog || now - this.useAt[n]! > 350) this.used[n] = true; }
+      else this.useAt[n] = undefined;
+      els[n]?.classList.toggle('used', !!this.used[n]);
+    });
   }
   private renderHints(): void {
     const dev = this.input?.device ?? 'pad';
     if (dev === this.hintDevice) return;
     this.hintDevice = dev;
     this.hintEl.classList.remove('on');
-    const html = this.hintList.map((h) => `<span class="hint">${glyph(h.key, dev)}<b>${esc(h.label)}</b></span>`).join('');
+    const html = this.hintList.map((h) => `<span class="hint${h.main ? ' main' : ''}">${glyph(h.key, dev)}<b>${esc(h.label)}</b></span>`).join('');
     setTimeout(() => { this.hintEl.innerHTML = html; if (html) this.hintEl.classList.add('on'); }, this.hintEl.innerHTML ? 260 : 0);
   }
 
@@ -173,9 +198,22 @@ export class UI {
     f.el.classList.add('on'); f.seen = true;
   }
 
-  /** Pulse the live hints once (the runner does this after 45 s in a beat). */
+  /** Pulse the hints once (the runner does this after 35 s in a beat): only those marked `main`, else all.
+   *  Hints that had faded after use return to full strength. */
   pulseHints(): void {
-    this.hintEl.classList.remove('pulse'); void this.hintEl.offsetWidth; this.hintEl.classList.add('pulse');
+    this.resetUse();
+    const all = Array.from(this.hintEl.children) as HTMLElement[];
+    const some = all.filter((e) => e.classList.contains('main'));
+    for (const e of all) e.classList.remove('pulse');
+    void this.hintEl.offsetWidth;
+    for (const e of some.length ? some : all) e.classList.add('pulse');
+  }
+
+  /** The closing line, alone and centred over a veil; null removes it. Narration, margin note, labels fade away. */
+  closing(text: string | null): void {
+    this.root.classList.toggle('closing', text !== null);
+    if (text !== null) this.closerEl.firstElementChild!.innerHTML = smart(text);
+    this.closerEl.classList.toggle('on', text !== null);
   }
 
   /** Small running head, top left (e.g. "Plate II · The Shadow"). */
@@ -198,11 +236,28 @@ export class UI {
     for (const l of this.labels.values()) { if (!l.seen) l.el.classList.remove('on'); l.seen = false; }
     for (const f of this.frames.values()) { if (!f.seen) f.el.classList.remove('on'); f.seen = false; }
     this.renderHints();
+    this.trackUse();
+    this.guardLabels();
+  }
+
+  /** A label never prints over narration, margin note or hints: it fades while it would. */
+  private guardLabels(): void {
+    const boxes: DOMRect[] = [];
+    const say = this.sayEls[this.sayIdx]!;
+    if (say.classList.contains('on')) boxes.push(say.getBoundingClientRect());
+    if (this.marginEl.classList.contains('on')) boxes.push(this.marginEl.getBoundingClientRect());
+    if (this.hintEl.classList.contains('on')) boxes.push(this.hintEl.getBoundingClientRect());
+    for (const l of this.labels.values()) {
+      if (!l.el.classList.contains('on')) { l.el.classList.remove('clash'); continue; }
+      const r = l.el.getBoundingClientRect();
+      const hit = boxes.some((b) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top);
+      l.el.classList.toggle('clash', hit);
+    }
   }
 
   /** Clear narration, margin, hints and labels (not pages). */
   clear(): void {
-    this.say(''); this.margin(''); this.hints([]); this.title(null); this.corner('');
+    this.say(''); this.margin(''); this.hints([]); this.title(null); this.corner(''); this.closing(null);
     for (const l of this.labels.values()) l.el.remove();
     this.labels.clear();
     for (const f of this.frames.values()) f.el.remove();
