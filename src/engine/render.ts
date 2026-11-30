@@ -57,7 +57,7 @@ export const palette = {
   anaText: hex('#AD4D00'), kataText: hex('#006EAC'), goldText: hex('#83651E'),
 };
 /** What ink, ana, kata and gold become on the night plate (white ink on black, hues kept). */
-const nightInk = { ink: hex('#F1E9D8'), ana: hex('#F47548'), kata: hex('#6FBBF4'), gold: hex('#E8C56C') };
+const nightInk = { ink: hex('#F1E9D8'), ana: hex('#F5632E'), kata: hex('#6FBBF4'), gold: hex('#E8C56C') };
 export const withAlpha = (c: RGBA, a: number): RGBA => [c[0], c[1], c[2], a];
 export const mix = (a: RGBA, b: RGBA, t: number): RGBA =>
   [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t];
@@ -314,7 +314,7 @@ void main(){
   vec3 c = vec3(0.);
   for (int i = 0; i < 4; i++) { vec2 off = vec2(i & 1, i >> 1)*2. - 1.; c += nightMap(texture(uSrc, vUv + off*uTexel).rgb, uNight); }
   c *= .25;
-  o = vec4(min(max(c - .2, 0.)*1.4, vec3(.75)), 1.);   // capped, so a dense tangle cannot add up to white
+  o = vec4(min(max(c - .14, 0.)*1.6, vec3(.8)), 1.);   // capped, so a dense tangle cannot add up to white
 }`;
 const BLUR_FS = GLSL_COMMON + `
 in vec2 vUv; uniform sampler2D uSrc; uniform vec2 uDir; out vec4 o;
@@ -333,7 +333,7 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
 void main(){
   vec3 c = nightMap(texture(uSrc, vUv).rgb, uNight);
   if (uNight > 0.) {   // halation of the white ink: screen-blended, low, so it never turns lines to neon
-    vec3 b = texture(uBloom, vUv).rgb*uNight*1.05;
+    vec3 b = texture(uBloom, vUv).rgb*uNight*1.3;
     c = 1. - (1. - c)*(1. - b);
   }
   vec2 px = gl_FragCoord.xy/uDpr;

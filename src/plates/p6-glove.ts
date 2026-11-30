@@ -55,11 +55,12 @@ interface S {
   // B
   th: number; turnOK: boolean; parity: number; changes: number;
   idle: number; hold: number; tt: number;
+  lookOK: boolean; lookIdle: number; kPrev: number; settleTick: boolean;
 }
 
 const wrap2 = (a: number): number => a - Math.round(a / (2 * PI)) * 2 * PI;
 const GOAL_A = { yaw: 0.16, pitch: 0.95, dist: 9, target: [0, 0.15, 0.35] as V3 };
-const GOAL_B = { yaw: 0.1, pitch: 0.1, dist: 9.2, target: [0, 0.1, 0] as V3 };
+const GOAL_B = { yaw: 0.1, pitch: 0.1, dist: 9.2, target: [0.75, 0.1, 0] as V3 };   // both hands left of the margin column
 const aim = (s: S, g: { yaw: number; pitch: number; dist: number; target: V3 }, steer: boolean): void => {
   s.goal = { active: steer, ...g };
   if (s.tt === 0) { s.cam.yaw = g.yaw; s.cam.pitch = g.pitch; s.cam.dist = g.dist; s.cam.target = [...g.target]; s.mix = s.mixT; }   // arriving by a jump: no travelling
@@ -71,6 +72,7 @@ const settledB = (s: S): boolean => Math.abs(s.th - kk(s.th) * PI) < 0.012 && s.
 
 const plate: Plate<S> = {
   id: 'p6-glove', numeral: 'VI', title: 'The Glove',
+  close: 'Somewhere ana of here your left hand is a right hand, seen from the other side.',
   epigraph: { text: '…such a space cannot be thought.', by: 'A. F. Möbius, 1827' },
 
   init: () => {
@@ -78,7 +80,7 @@ const plate: Plate<S> = {
     cam.minPitch = 0.3;
     return {
       scene: 0, b: 0, mix: 0, mixT: 0, cam, goal: { active: false, ...GOAL_A },
-      theta: 0, thetaT: 0, phi: 0, spinOK: true, flipOK: false, th: 0, turnOK: false, parity: 0, changes: 0, idle: 0, hold: 0, tt: 0,
+      theta: 0, thetaT: 0, phi: 0, spinOK: true, flipOK: false, th: 0, turnOK: false, parity: 0, changes: 0, idle: 0, hold: 0, tt: 0, lookOK: false, lookIdle: 0, kPrev: 0, settleTick: false,
     };
   },
 
@@ -86,15 +88,16 @@ const plate: Plate<S> = {
     {
       id: 'spin',
       say: 'A flat shape on the page, and beside it the outline of its mirror twin. Spin it. It will not fit.',
-      hints: [{ key: 'lb/rb', label: 'spin' }],
-      enter: (s) => { s.b = 0; s.scene = 0; s.mixT = 0; s.spinOK = true; s.flipOK = false; s.phi = 0; s.theta = 0; s.thetaT = 0; aim(s, GOAL_A, true); s.cam.minPitch = 0.3; },
+      hints: [{ key: 'lb/rb', label: 'spin', main: true }],
+      enter: (s, c) => { c.input.latch(); s.lookOK = false; s.b = 0; s.scene = 0; s.mixT = 0; s.spinOK = true; s.flipOK = false; s.phi = 0; s.theta = 0; s.thetaT = 0; aim(s, GOAL_A, true); s.cam.minPitch = 0.3; },
       done: (s) => Math.abs(s.thetaT) >= 2 * PI - 0.01 && Math.abs(s.theta - s.thetaT) < 0.03,
     },
     {
       id: 'turn-over',
       say: 'Lift one edge off the page and turn it over.',
-      hints: [{ key: 'rs', label: 'turn over' }, { key: 'lb/rb', label: 'spin' }],
-      enter: (s) => {
+      hints: [{ key: 'rs', label: 'turn over', main: true }, { key: 'lb/rb', label: 'spin' }],
+      enter: (s, c) => {
+        c.input.latch(); s.lookOK = false;
         s.b = 1; s.scene = 0; s.mixT = 0; s.spinOK = true; s.flipOK = true; s.hold = 0;
         const w = wrap2(s.thetaT); s.theta += w - s.thetaT; s.thetaT = w; s.phi = 0; aim(s, GOAL_A, false); s.cam.minPitch = 0.3;
       },
@@ -103,23 +106,23 @@ const plate: Plate<S> = {
     {
       id: 'left-hand',
       say: 'A left hand. Look at it from anywhere. It stays a left hand.',
-      hints: [{ key: 'ls', label: 'look' }],
-      enter: (s) => { s.b = 2; s.scene = 1; s.mixT = 1; s.turnOK = false; s.th = 0; s.parity = 0; s.changes = 0; aim(s, GOAL_B, true); s.cam.minPitch = -0.25; s.cam.resetTravel(); },
+      hints: [{ key: 'ls', label: 'look', main: true }],
+      enter: (s, c) => { c.input.latch(); s.lookOK = true; s.lookIdle = 0; s.b = 2; s.scene = 1; s.mixT = 1; s.turnOK = false; s.th = 0; s.parity = 0; s.changes = 0; aim(s, GOAL_B, true); s.cam.minPitch = -0.25; s.cam.resetTravel(); },
       done: (s) => s.cam.travel >= 90,
     },
     {
       id: 'through-w',
       say: 'Turn it through the fourth direction.',
-      hints: [{ key: 'rs', label: 'turn through w' }, { key: 'ls', label: 'look' }],
-      enter: (s) => { s.b = 3; s.scene = 1; s.mixT = 1; s.turnOK = true; s.th = 0; s.parity = 0; s.changes = 0; aim(s, GOAL_B, true); s.cam.minPitch = -0.25; },
+      hints: [{ key: 'rs', label: 'turn through w', main: true }, { key: 'ls', label: 'look' }],
+      enter: (s, c) => { c.input.latch(); s.lookOK = true; s.lookIdle = 9; s.b = 3; s.scene = 1; s.mixT = 1; s.turnOK = true; s.th = 0; s.parity = 0; s.changes = 0; aim(s, GOAL_B, true); s.cam.minPitch = -0.25; },
       done: (s) => s.changes >= 1 && s.parity === 1 && settledB(s),
     },
     {
       id: 'only-turned',
       say: 'Nothing was reflected. It was only turned.',
       margin: { text: 'Möbius saw in 1827 that a half turn in a space of four dimensions would do it, then ruled it out: such a space cannot be thought. Kant had puzzled over the two hands in 1768.' },
-      hints: [{ key: 'rs', label: 'turn' }, { key: 'ls', label: 'look' }],
-      enter: (s) => { s.b = 4; s.scene = 1; s.mixT = 1; s.turnOK = true; if (s.parity !== 1 || Math.abs(s.th - PI) > 0.05) s.th = PI; s.parity = 1; s.changes = 0; aim(s, GOAL_B, false); s.cam.minPitch = -0.25; },
+      hints: [{ key: 'rs', label: 'turn', main: true }, { key: 'ls', label: 'look' }],
+      enter: (s, c) => { c.input.latch(); s.lookOK = true; s.lookIdle = 9; s.b = 4; s.scene = 1; s.mixT = 1; s.turnOK = true; if (s.parity !== 1 || Math.abs(s.th - PI) > 0.05) s.th = PI; s.parity = 1; s.changes = 0; aim(s, GOAL_B, false); s.cam.minPitch = -0.25; },
       done: (s) => s.changes >= 2 && settledB(s),
     },
   ],
@@ -129,13 +132,17 @@ const plate: Plate<S> = {
     s.tt += dt;
     s.mix += (s.mixT - s.mix) * ek(dt, 2.2);
     if (Math.abs(s.mixT - s.mix) < 0.003) s.mix = s.mixT;
-    // Camera: the stick looks; otherwise it drifts to where the beat wants it (distance and target always).
+    // Camera: the stick looks only where a beat asks for it (beats 3-5), and the view comes home to the beat's framing
+    // after 1.5 s of an idle stick, so the figures never drift off the page or under the text. Distance and target are always held.
     const g = s.goal, cam = s.cam;
-    if (Math.abs(i.lx) > 0.1 || Math.abs(i.ly) > 0.1) g.active = false;
+    const looking = s.lookOK && (Math.abs(i.lx) > 0.1 || Math.abs(i.ly) > 0.1);
+    if (looking) { s.lookIdle = 0; g.active = false; } else s.lookIdle += dt;
+    if (!s.lookOK) g.active = true; else if (s.lookIdle > 1.5 && s.b >= 3) g.active = true;
     if (g.active) { cam.yaw += (g.yaw - cam.yaw) * ek(dt, 1.8); cam.pitch += (g.pitch - cam.pitch) * ek(dt, 1.8); }
     cam.dist += (g.dist - cam.dist) * ek(dt, 1.8);
     for (let k = 0; k < 3; k++) cam.target[k] = cam.target[k]! + (g.target[k]! - cam.target[k]!) * ek(dt, 1.8);
-    cam.update(i, dt, 0);
+    if (s.lookOK) cam.update(i, dt, 0);
+    if (s.b >= 3) cam.yaw = clamp(cam.yaw, -1.3, 1.3);
 
     const dom = Math.abs(i.rx) > Math.abs(i.ry) ? i.rx : i.ry;   // right: turn one way, left: the other
     if (s.scene === 0) {
@@ -145,13 +152,11 @@ const plate: Plate<S> = {
       }
       s.theta += (s.thetaT - s.theta) * ek(dt, 6);
       const active = s.flipOK && Math.abs(dom) > 0.08;
-      if (active) { s.phi = clamp(s.phi + dom * 1.5 * dt, -PI, PI); s.idle = 0; } else s.idle += dt;
-      if (!active && s.idle > 0.25) {
-        const a = Math.abs(s.phi), tgt = a > 0.7 * PI ? Math.sign(s.phi) * PI : a < 0.3 * PI ? 0 : null;
-        if (tgt !== null) {
-          s.phi += (tgt - s.phi) * ek(dt, 3.2);
-          if (a > 0.7 * PI) { const t2 = Math.round(s.theta / (2 * PI)) * 2 * PI; s.theta += (t2 - s.theta) * ek(dt, 3.2); s.thetaT = s.theta; }
-        }
+      if (active) { s.phi = clamp(s.phi + dom * 1.2 * dt, -PI, PI); s.idle = 0; } else s.idle += dt;
+      if (!active && s.idle > 0.25) {   // released: past half way it goes on to the outline, slowly; before, it settles back
+        const a = Math.abs(s.phi), tgt = a > 0.55 * PI ? Math.sign(s.phi) * PI : 0;
+        s.phi += (tgt - s.phi) * ek(dt, a > 0.55 * PI ? 1.6 : 3.2);
+        if (a > 0.55 * PI) { const t2 = Math.round(s.theta / (2 * PI)) * 2 * PI; s.theta += (t2 - s.theta) * ek(dt, 1.6); s.thetaT = s.theta; }
       }
       const held0 = s.hold;
       s.hold = s.b === 1 && fitA(s) && s.idle > 0.25 ? s.hold + dt : 0;
@@ -161,11 +166,17 @@ const plate: Plate<S> = {
       c.audio.ana(0);
     } else {
       const active = s.turnOK && Math.abs(dom) > 0.08;
-      if (active) { s.th += dom * 1.5 * dt; s.idle = 0; } else s.idle += dt;
-      if (!active && s.idle > 0.25) {
-        const t = kk(s.th) * PI;
-        if (Math.abs(s.th - t) < 0.4 * PI) s.th += (t - s.th) * ek(dt, 3.2);
+      if (active) {   // a gentle resistance at each half turn
+        const near = Math.abs(s.th - kk(s.th) * PI);
+        s.th += dom * 1.5 * (0.55 + 0.45 * Math.min(1, near / 0.3)) * dt; s.idle = 0;
+        if (kk(s.th) !== s.kPrev) { s.kPrev = kk(s.th); c.audio.tick(); c.haptics.tick(); }
+      } else { s.idle += dt; if (s.idle > 0.2) s.kPrev = kk(s.th); }
+      if (!active && s.idle > 0.2) {   // released: always eases to the nearest half turn, with a soft stop, never edge-on
+        const t = kk(s.th) * PI, was = Math.abs(s.th - t);
+        s.th += (t - s.th) * ek(dt, 3.4);
+        if (was > 0.02 && Math.abs(s.th - t) <= 0.02 && !s.settleTick) { s.settleTick = true; c.audio.tick(); c.haptics.tick(); }
       }
+      if (active) s.settleTick = false;
       if (settledB(s)) { const p = ((kk(s.th) % 2) + 2) % 2; if (p !== s.parity) { s.parity = p; s.changes++; } }
       c.audio.axis(0, (1 - Math.abs(Math.cos(s.th))) * 6);
       c.audio.axis(3, (1 - Math.abs(Math.cos(s.th))) * 6);
@@ -202,7 +213,7 @@ const plate: Plate<S> = {
       r.lines(hl, { color: fa(palette.inkSoft, aA * 0.5), width: 0.9 });
       const ol: number[] = []; for (const [a, b] of BOUNDARY) ol.push(...xf(a), ...xf(b));
       r.lines(ol, { color: fa(palette.ink, aA), width: 2.2 });
-      ui.label('twin', fit ? 'it fits' : 'mirror twin', r.toScreen([RX, 0, 1.25]), 'gold');
+      ui.label('twin', fit ? 'it fits' : 'mirror twin', r.toScreen([RX, 0, 1.25]), fit ? 'ink' : 'gold');
     } else ui.label('twin', '', null);
 
     if (aB > 0.01) {
@@ -228,7 +239,7 @@ const plate: Plate<S> = {
       drawPolytope(r, { verts: MIRROR, edges: HAND.edges }, identity(), { mode: 'ortho', offset: [HX, 0, 0], color: fa(palette.gold, aB), dash: false, width: slide > 0.99 ? 2.6 : 1.9 });
       // the hand: true 4D projection, edges coloured by w
       drawPolytope(r, HAND, R4, { mode: 'persp', d: HD, offset: off, wFull: 0.8, width: 1.7, alpha: aB });
-      ui.label('hand-l', 'left hand', r.toScreen([-HX, -1.05, 0.2]), 'soft');
+      ui.label('hand-l', slide < 0.5 ? 'left hand' : 'it stood here', r.toScreen([-HX, -1.05, 0.2]), 'soft');
       ui.label('hand-r', 'right hand', r.toScreen([HX, -1.05, 0.2]), 'gold');
       const wTxt = Math.abs(Math.sin(s.th)) < 0.04 ? '' : 'turning through w';
       ui.label('hand-w', wTxt, r.toScreen([cx, 1.15, 0]), 'soft');

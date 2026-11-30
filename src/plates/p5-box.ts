@@ -3,9 +3,9 @@
 // Left stick moves the bead; triggers move it along the hidden direction (up off the page; ana / kata).
 import type { V3 } from '../engine/math4';
 import { inset } from '../engine/helpers';
-import { palette, type RGBA } from '../engine/render';
+import { palette, type RGBA, type Renderer } from '../engine/render';
 import type { Plate } from '../engine/plate';
-import { clamp, disc, ek, fa, ring, sphereRings, sstep } from './lib-p567';
+import { clamp, disc, ek, facingRing, fa, ring, sphereMesh, sphereRings, sstep } from './lib-p567';
 
 const R = 0.13;            // bead radius
 const WALL_H = 0.08;       // below this the bead still touches the page, and the wall holds it
@@ -33,17 +33,6 @@ const WALLS: [V3, V3, V3][] = [   // a, b, outward normal
   [[-1, 0, 1], [1, 0, 1], [0, 0, 1]], [[-1, 0, -1], [1, 0, -1], [0, 0, -1]],
 ];
 
-/** Diagonal hatch lines across a rectangle O + s*U + t*V, 0 <= s <= a, 0 <= t <= b. */
-function hatch(O: V3, U: V3, V: V3, a: number, b: number, step: number, flip: boolean): number[] {
-  const out: number[] = [];
-  const P = (s: number, t: number): number[] => { const ss = flip ? a - s : s; return [O[0] + U[0] * ss + V[0] * t, O[1] + U[1] * ss + V[1] * t, O[2] + U[2] * ss + V[2] * t]; };
-  for (let k = step; k < a + b - 1e-6; k += step) {
-    const x0 = Math.max(0, k - b), x1 = Math.min(a, k);
-    out.push(...P(x0, k - x0), ...P(x1, k - x1));
-  }
-  return out;
-}
-
 const BOXES: { O: V3; U: V3; V: V3; a: number; b: number }[] = [
   { O: [-1, 0, -1], U: [1, 0, 0], V: [0, 1, 0], a: 2, b: BOX_H },   // back
   { O: [-1, 0, 1], U: [1, 0, 0], V: [0, 1, 0], a: 2, b: BOX_H },    // front
@@ -58,8 +47,17 @@ function quad(O: V3, U: V3, V: V3, a: number, b: number): number[] {
   return [...p(0, 0), ...p(a, 0), ...p(a, b), ...p(0, 0), ...p(a, b), ...p(0, b)];
 }
 
+/** A real small sphere: hatched, with a soft shadow on the floor under it. */
+function bead3(r: Renderer, b: V3, floorY: number, a: number, k: number): void {
+  const sh = Math.max(0, b[1] - R - floorY), grow = 1 + 0.9 * Math.min(1, sh), fade = 1 / (1 + 1.6 * sh);
+  for (const [m, al] of [[1.55, 0.35], [1.2, 0.45], [0.85, 0.6]] as const) disc(r, [b[0], floorY + 0.003, b[2]], R * m * grow, fa(palette.wash, a * al * fade * k));
+  const sp = sphereMesh(b, R);
+  r.mesh(sp.pos, sp.nrm, { color: fa(palette.ink, a), hatch: true });
+}
+
 const plate: Plate<S> = {
   id: 'p5-box', numeral: 'V', title: 'The Sealed Box',
+  close: 'A sealed room is only sealed in the directions it knows.',
   epigraph: { text: '…the interior of every house and every creature therein, lay open to my view…', by: 'Edwin Abbott, *Flatland*, 1884' },
 
   init: () => ({
@@ -71,42 +69,43 @@ const plate: Plate<S> = {
     {
       id: 'walls',
       say: 'A bead inside a square drawn on the page. In the flat country it is locked in. Try the walls.',
-      hints: [{ key: 'ls', label: 'move the bead' }],
-      enter: (s) => { s.b = 0; s.scene = 0; s.mixT = 0; s.trig = false; s.pushT = 0; if (isOut(s)) { s.x = 0; s.z = 0; } },
+      hints: [{ key: 'ls', label: 'move the bead', main: true }],
+      enter: (s, c) => { c.input.latch(); s.vx = 0; s.vz = 0; s.b = 0; s.scene = 0; s.mixT = 0; s.trig = false; s.pushT = 0; if (isOut(s)) { s.x = 0; s.z = 0; } },
       done: (s) => s.pushT >= 0.7,
     },
     {
       id: 'lift',
       say: 'Lift it off the page, carry it over, set it down.',
-      hints: [{ key: 'ls', label: 'move' }, { key: 'rt', label: 'lift' }, { key: 'lt', label: 'lower' }],
-      enter: (s) => { s.b = 1; s.scene = 0; s.mixT = 0; s.trig = true; s.lifted = false; s.hold = 0; if (isOut(s) || band(s.x, s.z)) { s.x = 0; s.z = 0; } },
+      hints: [{ key: 'ls', label: 'move' }, { key: 'rt', label: 'lift', main: true }, { key: 'lt', label: 'lower' }],
+      enter: (s, c) => { c.input.latch(); s.vx = 0; s.vz = 0; s.b = 1; s.scene = 0; s.mixT = 0; s.trig = true; s.lifted = false; s.hold = 0; if (isOut(s) || band(s.x, s.z)) { s.x = 0; s.z = 0; } },
       done: (s) => s.lifted && s.hold >= 0.8,
     },
     {
       id: 'glass',
       say: 'A bead in a sealed glass box. Walls on every side. Try them.',
-      hints: [{ key: 'ls', label: 'move the bead' }],
-      enter: (s) => { s.b = 2; s.scene = 1; s.mixT = 1; if (s.tt === 0) s.mix = 1; s.trig = false; s.pushT = 0; s.x = 0.15; s.z = -0.1; s.h = 0; s.hv = 0; s.w = 0; s.wv = 0; },
+      hints: [{ key: 'ls', label: 'move the bead', main: true }],
+      minTime: 4,
+      enter: (s, c) => { c.input.latch(); s.vx = 0; s.vz = 0; s.b = 2; s.scene = 1; s.mixT = 1; if (s.tt === 0) s.mix = 1; s.trig = false; s.pushT = 0; s.x = 0.15; s.z = -0.1; s.h = 0; s.hv = 0; s.w = 0; s.wv = 0; },
       done: (s) => s.pushT >= 0.7,
     },
     {
       id: 'ana',
       say: 'The box is only as wide as the room. Ana of it, nothing stands.',
-      hints: [{ key: 'ls', label: 'move' }, { key: 'rt', label: 'ana' }, { key: 'lt', label: 'kata' }],
-      enter: (s) => {
-        s.b = 3; s.scene = 1; s.mixT = 1; if (s.tt === 0) s.mix = 1; s.trig = true; s.left = false; s.hold = 0; s.idleT = 0;
+      hints: [{ key: 'ls', label: 'move' }, { key: 'rt', label: 'ana', main: true }, { key: 'lt', label: 'kata' }],
+      enter: (s, c) => {
+        c.input.latch(); s.vx = 0; s.vz = 0; s.b = 3; s.scene = 1; s.mixT = 1; if (s.tt === 0) s.mix = 1; s.trig = true; s.left = false; s.hold = 0; s.idleT = 0;
         if (!isIn(s)) { s.x = 0.15; s.z = -0.1; s.w = 0; s.wv = 0; }
       },
-      done: (s) => s.hold >= 1.4,
+      done: (s) => s.hold >= 0.9,
     },
     {
       id: 'open',
       say: 'Nothing was broken. From ana the inside of the box lies open, as the inside of the square lies open to you.',
       margin: { text: 'Leipzig, 17 December 1877, eleven in the morning. The astronomer Zöllner sealed the ends of a cord and asked the medium Henry Slade for a knot. He got four, and concluded: a fourth dimension. Slade had been convicted of fraud in London the year before.' },
-      hints: [{ key: 'ls', label: 'move' }, { key: 'rt', label: 'ana' }, { key: 'lt', label: 'kata' }],
-      enter: (s) => {
-        s.b = 4; s.scene = 1; s.mixT = 1; if (s.tt === 0) s.mix = 1; s.trig = true; s.entered = false; s.hold = 0;
-        if (!isOut(s) || Math.abs(s.w) > ROOM_T) { s.x = 1.8; s.z = 0.4; s.w = 0; s.wv = 0; }
+      hints: [{ key: 'ls', label: 'move' }, { key: 'rt', label: 'ana', main: true }, { key: 'lt', label: 'kata' }],
+      enter: (s, c) => {
+        c.input.latch(); s.vx = 0; s.vz = 0; s.b = 4; s.scene = 1; s.mixT = 1; if (s.tt === 0) s.mix = 1; s.trig = true; s.entered = false; s.hold = 0;
+        if (!isOut(s) || Math.abs(s.w) > ROOM_T) { s.x = 1.55; s.z = 0.5; s.w = 0; s.wv = 0; }
       },
       done: (s) => s.entered && s.hold >= 0.8,
     },
@@ -194,13 +193,10 @@ const plate: Plate<S> = {
       });
       const lift = sstep(0.03, 0.15, s.h);
       if (lift > 0.01) {
-        const sh: V3 = [s.x, 0.004, s.z];
-        ring(r, sh, R, [1, 0, 0], [0, 0, 1], { color: fa(palette.inkSoft, aA * lift), width: 1.4, dash: 4 });
-        disc(r, sh, R, fa(palette.wash, aA * lift));
-        r.line(sh, bead, { color: fa(palette.inkSoft, aA * lift * 0.8), width: 1, dash: 3 });
-        ui.label('shadow', 'its shadow', r.toScreen([s.x + 0.32, 0, s.z + 0.12]), 'soft');
+        r.line([s.x, 0.004, s.z], bead, { color: fa(palette.inkSoft, aA * lift * 0.7), width: 1, dash: 3 });
+        ui.label('shadow', 'its shadow', r.toScreen([s.x + 0.4, 0, s.z + 0.12]), 'soft');
       } else ui.label('shadow', '', null);
-      r.dot(bead, 10.5, fa(palette.ink, aA));
+      bead3(r, bead, 0, aA, 1);
       const inset1 = s.mixT < 0.5;
       if (inset1) inset(r, ui, 'seen', [0.035, 0.09, 0.19, 0.3], 'what the page sees', { yaw: 0, pitch: 1.5, dist: 7.4, fov: 30, target: [0, 0, 0] }, () => {
         WALLS.forEach(([a, b], k) => {
@@ -214,13 +210,21 @@ const plate: Plate<S> = {
 
     // ---- Scene B: a sealed glass box on the table, the bead on its floor.
     if (aB > 0.01) {
-      const wash: RGBA = fa([0.54, 0.49, 0.39, 0.16], aB);
-      for (const f of BOXES) r.mesh(quad(f.O, f.U, f.V, f.a, f.b), null, { color: wash, wash: true });
-      BOXES.forEach((f, k) => r.lines(hatch(f.O, f.U, f.V, f.a, f.b, 0.36, k % 2 === 1), { color: fa(palette.inkSoft, aB * 0.42), width: 0.8 }));
-      const e: number[] = [];
-      for (const y of [0, BOX_H]) for (const [a, b] of [[-1, -1, 1, -1], [1, -1, 1, 1], [1, 1, -1, 1], [-1, 1, -1, -1]].map((q) => [[q[0]!, q[1]!], [q[2]!, q[3]!]] as const)) e.push(a[0], y, a[1], b[0], y, b[1]);
-      for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) e.push(x!, 0, z!, x!, BOX_H, z!);
-      r.lines(e, { color: fa(palette.ink, aB), width: 2 });
+      // Glass: fine ink edges, a faint wash on the floor and back wall, a few diagonal reflections. Nothing heavy.
+      const wash: RGBA = fa([0.54, 0.49, 0.39, 0.07], aB);
+      for (const f of [BOXES[5]!, BOXES[0]!]) r.mesh(quad(f.O, f.U, f.V, f.a, f.b), null, { color: wash, wash: true });
+      const front: number[] = [], back: number[] = [];
+      const edge = (a: V3, b: V3): void => { (a[2] < 0 && b[2] < 0 ? back : front).push(...a, ...b); };
+      for (const y of [0, BOX_H]) {
+        edge([-1, y, -1], [1, y, -1]); edge([1, y, -1], [1, y, 1]); edge([1, y, 1], [-1, y, 1]); edge([-1, y, 1], [-1, y, -1]);
+      }
+      for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) edge([x, 0, z], [x, BOX_H, z]);
+      r.lines(back, { color: fa(palette.inkSoft, aB * 0.6), width: 0.9 });
+      r.lines(front, { color: fa(palette.ink, aB * 0.85), width: 1.2 });
+      const gl: number[] = [];   // reflections: pairs of long diagonals on the front and right faces
+      for (const [o, d] of [[-0.62, 0], [-0.46, 0], [0.42, 0.5]] as const) gl.push(o, 0.18 + d * 0.5, 1, o + 0.5, 0.18 + d * 0.5 + 0.8, 1);
+      for (const o of [-0.3, -0.12]) gl.push(1, 0.2, o, 1, 0.9, o + 0.55);
+      r.lines(gl, { color: fa(palette.inkSoft, aB * 0.32), width: 0.8 });
       for (let k = 0; k < 4; k++) { // the shiver: a faint doubled edge on the wall that was pushed
         const sv = s.shiv[k]!; if (sv < 0.03) continue;
         const [a, b, n] = WALLS[k]!; const o = 0.02 * sv * Math.sin(s.tt * 55);
@@ -229,13 +233,18 @@ const plate: Plate<S> = {
       }
       const solidness = 1 - sstep(0.04, ROOM_T, Math.abs(s.w));
       const ghost = 1 - solidness;
-      disc(r, [s.x, 0.003, s.z], R * 1.1, fa(palette.wash, aB * 0.9));
-      if (solidness > 0.01) r.dot(bead, 10.5, fa(palette.ink, aB * solidness));
+      if (solidness > 0.5) bead3(r, bead, 0, aB * solidness, 1);
       if (ghost > 0.01) {
-        const ana = s.w > 0;
-        const col = fa(ana ? palette.ana : palette.kata, aB * ghost);
-        sphereRings(r, bead, R * 1.05, ana ? { color: col, width: 1.6 } : { color: col, width: 1.6, dash: 4 });
-        ui.label('ghost', ana ? 'ana' : 'kata', r.toScreen([s.x, R + 0.32, s.z]), ana ? 'ana' : 'kata');
+        // Ana of the room: not in it. A vermilion outline, its shadow fading; kata the same in blue, dashed.
+        const ana = s.w > 0, hue = ana ? palette.ana : palette.kata, f = clamp(1 - Math.abs(s.w) / 1.1, 0, 1);
+        const sty = (a: number, wd: number) => (ana ? { color: fa(hue, aB * ghost * a), width: wd } : { color: fa(hue, aB * ghost * a), width: wd, dash: 4 });
+        const gr = R * (1.45 + 0.25 * Math.min(1, Math.abs(s.w)));
+        facingRing(r, bead, gr, sty(1, 2));
+        sphereRings(r, bead, gr, sty(0.4, 1.1), 24);
+        const sc = fa(hue, aB * ghost * f);
+        r.mesh(((): number[] => { const t: number[] = []; for (let i = 0; i < 24; i++) { const a0 = (i / 24) * 6.2832, a1 = ((i + 1) / 24) * 6.2832; t.push(s.x, 0.004, s.z, s.x + Math.cos(a0) * R * 1.4, 0.004, s.z + Math.sin(a0) * R * 1.4, s.x + Math.cos(a1) * R * 1.4, 0.004, s.z + Math.sin(a1) * R * 1.4); } return t; })(), null, { color: [hue[0], hue[1], hue[2], 0.22 * aB * ghost * f], wash: true });
+        ring(r, [s.x, 0.004, s.z], R * 1.4, [1, 0, 0], [0, 0, 1], ana ? { color: fa(hue, sc[3] * 1.8), width: 1.2 } : { color: fa(hue, sc[3] * 1.8), width: 1.2, dash: 4 }, 28);
+        ui.label('ghost', ana ? 'ana' : 'kata', r.toScreen([s.x, R + 0.5, s.z]), ana ? 'ana' : 'kata');
       } else ui.label('ghost', '', null);
       if (s.b === 3 && s.idleT > 20 && ghost < 0.05) {   // a gentle lean toward ana for a player who has not found the triggers
         const br = 0.5 + 0.5 * Math.sin(s.tt * 1.6), lean = sstep(20, 24, s.idleT);
