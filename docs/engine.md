@@ -26,7 +26,7 @@ const plate: Plate<S> = {
 export default plate;
 ```
 Layout: narration occupies the bottom ~250 px and the margin note the right ~360 px from 30 % down; keep
-figures above and left of those (a camera `target` below the centre lifts them). `Ctx = { r, input, audio, ui,
+figures above and left of those (a camera `target` below the centre lifts them). `Ctx = { r, input, audio, haptics, ui,
 time, dt, still }`: `time` is the idle clock (frozen by `?still=1`), `dt` real frame time; pass 0 idle spin when `still`.
 
 ## Renderer (`engine/render.ts`)
@@ -70,17 +70,30 @@ fade), `ui.frame(id, viewport | null, caption)`, `ui.title(numeral | null, title
 ana / kata coloured and underlined (solid / dotted).
 
 ## Audio (`engine/audio.ts`)
-Started on the first key, click or pad input. Just-intoned drone on D (1/1, 3/2, 2/1, breathing on 23/31/47 s
-LFOs), four axis voices (1/1, 3/2, 2/1, 5/2 above D3: sine + quiet triangle), lowpass ≤ ~3 kHz, noise reverb.
-`audio.mood({ level, voices, root, bright })` (glides, attacks ≥ 1.5 s), `audio.axis(i, cents)` (±6: beating
-= misalignment), `audio.ana(v)` (−1..1: filter, w voice bent toward a pure fifth, pan), `audio.chime(degree)`
-(two-partial glass tone, soft 60 ms swell, ≥ 4 s apart, never the same degree twice; the runner chimes each
-beat), `audio.night(t)`, `audio.mute(b)`. No-ops without Web Audio or with `?mute=1`. Slow chord shifts every 90–180 s.
+Started on the first key, click, touch or pad input (every later input retries `resume()` until it runs; a
+`statechange` listener does too; `latencyHint: 'playback'`). Tuned for small speakers: the drone is harmonics 2-5
+of D2 (D2 itself is a faint sine), four axis voices at 4:6:8:10 above D2 (294/440/587/734 Hz), each with a quiet
+pure reference partner so a detuned voice beats against it. Slow incommensurate LFOs (23-67 s) on partials, voices
+and cutoff; every 90-180 s the tonal centre moves to another just-intoned ratio (never the same twice).
+Chain: master → highpass 80 Hz → compressor → limiter. Lowpass is exponential and floored (450 Hz to 3 kHz).
+`audio.mood({ level, voices, root, bright })` (glides), `audio.axis(i, cents)` (±6: beating = misalignment),
+`audio.ana(v)` (−1..1: filter, w voice bent toward a pure fifth, pan). `axis` and `ana` only store targets and are
+smoothed in JS, so call them every frame. `audio.chime(degree)` (struck glass, inharmonic partials with their own
+decays, ≥ 4 s apart, never the same degree twice; the runner chimes each beat). New, free to call, each rate-limited
+to ~80 ms and quiet: `audio.tick()` (a quarter turn landing), `audio.thud(intensity = 1)` (touching a wall),
+`audio.print(n)` (ink landing; pitch rises gently with n, pentatonic, capped at n = 9). `audio.night(t)`,
+`audio.mute(b)`. No-ops without Web Audio or with `?mute=1`. Check levels with `node tools/audiocheck.cjs`.
+
+## Haptics (`engine/haptics.ts`)
+`c.haptics.thud()` (90 ms low pat), `c.haptics.tick()` (35 ms light click), `c.haptics.swell()` (~420 ms rise and
+fall; the runner plays it when a plate finishes). Gamepad API `vibrationActuator.playEffect('dual-rumble')`,
+feature-detected, rate-limited (120 ms), silent on failure, turns itself off after 3 rejections; `?haptics=0`
+disables. Magnitudes are starting values from `research/r3-sound-haptics.md`; untested on the device.
 
 ## Pages, save, params
 Title → contents (plates I–VII by numeral; unbuilt faint and skipped, visited inked, finished with a gold
 dot; Colophon last) → plate → A turns to the next built plate. Save: localStorage `ana-kata/v1`
-`{ visited, finished, last }`. Params: `?plate=0..7|title|contents|colophon`, `&beat=k`, `&mute=1`,
+`{ visited, finished, last }`. Params: `?plate=0..7|title|contents|colophon`, `&beat=k`, `&mute=1`, `&haptics=0`,
 `&still=1` (no idle motion, no title card, instant fades), `&night=1` (dev: night palette anywhere).
 
 ## Driving and screenshots

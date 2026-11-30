@@ -27,7 +27,7 @@ An engraved plate from an 1880s treatise that has come alive. Cream paper, ink w
 - Motion: slow, eased, nothing snaps without an ease (≥ 250 ms). No timers, no score, no fail state.
 - Sound: procedural Web Audio only. Just-intoned D drone (1/1, 9/8, 5/4, 3/2, 5/3), four voices for four
   axes; turning detunes a voice by up to 6 cents (alignment = beating goes still); ana/kata opens/closes a
-  filter. Attacks ≥ 1.5 s, nothing above ~3 kHz, at most one chime per 4 s. Every cue has a visual twin.
+  filter. Drone attacks ≥ 1.5 s, sustained sound under ~3 kHz, at most one beat chime per 4 s; short quiet tick/thud/print sounds and gentle rumble mark touches. Every cue has a visual twin.
 
 ## Controls (same meaning in every plate)
 | Input | Meaning | Keyboard |

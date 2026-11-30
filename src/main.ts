@@ -7,6 +7,7 @@ import './style.css';
 import { Renderer } from './engine/render';
 import { Input, type InputInject } from './engine/input';
 import { Audio } from './engine/audio';
+import { haptics } from './engine/haptics';
 import { UI, glyph, smart } from './engine/ui';
 import { PlateRunner, type Ctx } from './engine/plate';
 import { drawPolytope } from './engine/draw4';
@@ -34,7 +35,7 @@ const ui = new UI(document.getElementById('ui')!, input);
 ui.instant = P.still;
 input.onFirst = () => audio.start();
 
-const ctx: Ctx = { r, input, audio, ui, time: 0, dt: 0, still: P.still };
+const ctx: Ctx = { r, input, audio, haptics, ui, time: 0, dt: 0, still: P.still };
 
 // ---------------------------------------------------------------------------------------------- save
 interface Save { visited: number[]; finished: number[]; last: number }
@@ -205,9 +206,10 @@ window.__ak = {
   state: () => ({
     page, plate: page === 'plate' ? plateN : null, beat: runner?.beat ?? null, beatCount: runner?.plate.beats.length ?? 0,
     done: runner?.complete ?? false, finished: runner?.finished ?? false, phase: runner?.phase ?? null,
-    night: nightT, audio: audio.running, device: input.device, save,
+    night: nightT, audio: audio.running, haptics: true, device: input.device, save,
     ...(runner?.plate.debug ? runner.plate.debug(runner.s) : {}),
   }),
+  audio,
   goto: (plate: number | string, beat = 0) => route(plate, beat),
   inject: (p: InputInject) => input.inject(p),
   /** Advance the simulation by `seconds` in 1/60 s steps, synchronously; renders the last step. */

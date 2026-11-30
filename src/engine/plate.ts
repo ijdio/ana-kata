@@ -1,11 +1,12 @@
 // Plate and Beat types, and the runner that owns beat progression, the title card and the page turn.
 import type { Audio } from './audio';
+import type { Haptics } from './haptics';
 import type { Input } from './input';
 import type { Renderer } from './render';
 import type { Hint, UI } from './ui';
 
 export interface Ctx {
-  r: Renderer; input: Input; audio: Audio; ui: UI;
+  r: Renderer; input: Input; audio: Audio; haptics: Haptics; ui: UI;
   time: number;   // idle clock in seconds: use it for idle motion; it does not advance with ?still=1
   dt: number;     // real frame time in seconds (clamped to 0.1); use it for eased responses to input
   still: boolean; // ?still=1: freeze any idle motion not driven by time
@@ -116,6 +117,7 @@ export class PlateRunner<S = unknown> {
           this.onBeat?.(this.beat);
         } else {
           this.finished = true;
+          c.haptics.swell();
           this.onFinish?.();
         }
         this.show(c);
