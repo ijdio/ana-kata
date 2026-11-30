@@ -1,0 +1,97 @@
+# Engine API (as built)
+
+Contract: `docs/design.md`. Maths: `docs/maths.md`. Worked example: `src/plates/p0-proof.ts` (`?plate=0`).
+
+## Writing a plate
+1. Create `src/plates/pN-name.ts` (N = 1..7) that does `export default plate`. That is the registration:
+   `src/plates/index.ts` finds it by filename number (`import.meta.glob`), and the contents page inks it.
+   Titles and one-line ideas for the contents page live in the `SLOTS` table there.
+2. Keep all state in one plain object `S`. `init(c)` builds it; each beat's `enter(s, c)` sets every field that
+   beat needs (beats can be jumped to with `?beat=`).
+3. `update(s, c)`: input → state, eased (`dt`). `draw(s, c)`: renderer calls and `ui.label`s. No DOM elsewhere.
+4. Beats: `{ id, say, margin?, hints, enter?, done, minTime?, free? }`. `done` must be fulfilled by playing.
+   The runner chimes, fades in the next beat, pulses the hints after 45 s, offers "A: go on" after 90 s, and
+   after the last beat adds "A: turn the page" (A is then taken by the runner). `free: true` = never done;
+   as the last beat it is free play and A turns the page at once.
+
+```ts
+const plate: Plate<S> = {
+  id: 'p2-shadow', numeral: 'II', title: 'The Shadow', epigraph: { text: '…', by: '…' },
+  init: () => ({ rot: identity(), cam: new OrbitCam({ dist: 8, target: [0, -0.45, 0] }), w0: 0 }),
+  beats: [{ id: 'look', say: 'Look around it.', hints: [{ key: 'ls', label: 'look' }],
+            enter: (s) => s.cam.resetTravel(), done: (s) => s.cam.travel >= 90 }],
+  update(s, c) { s.cam.update(c.input, c.dt, c.still ? 0 : 0.03); /* triggers, right stick … */ },
+  draw(s, c) { s.cam.apply(c.r); c.r.ground(-0.9, 3.4); drawPolytope(c.r, tesseract(), s.rot); },
+};
+export default plate;
+```
+Layout: narration occupies the bottom ~250 px and the margin note the right ~360 px from 30 % down; keep
+figures above and left of those (a camera `target` below the centre lifts them). `Ctx = { r, input, audio, ui,
+time, dt, still }`: `time` is the idle clock (frozen by `?still=1`), `dt` real frame time; pass 0 idle spin when `still`.
+
+## Renderer (`engine/render.ts`)
+`begin/end` are called by the loop; plates only draw. `r.camera({ yaw, pitch, dist, target?, fov? = 30,
+viewport? (fractions, top-left), inset? })` starts a view; `r.cameraOpts` is the last one.
+`r.line(a, b, style)`, `r.lines(xyzPairs, style, perVertexRGBA?)`. `LineStyle = { color, width (CSS px at
+the target distance), dash?, glow?, occlude? (hidden by hatched solids), flat? (no depth falloff) }`. Lines
+thin and fade toward paper with distance, have round caps, AA and a slight hand wobble.
+`r.mesh(positions, normals | null, { color, hatch?, wash? })`: hatched solid (screen-space hatching by light,
+ink outline from normal/depth edges) or multiply wash (depth-tested, order-free). `r.dot(p, radiusPx, color)`,
+`r.ground(y, size)`, `r.toScreen(p)` → CSS px or null, `r.night(t)` (the loop sets it from `plate.night`).
+`palette { paper, paperDeep, ink, inkSoft, ana, kata, gold, wash, night }`, `wColor(w)` (±0.6 = full colour),
+`mix`, `withAlpha`. Draw everything in paper colours: night is one remap at the end (+ bloom only when > 0).
+Cost: the 120-cell (1200 edges) with its slice runs at 60 fps at 1920×1200 on Set, < 1 ms JS per frame.
+
+## Helpers (`engine/draw4.ts`, `engine/helpers.ts`)
+- `drawPolytope(r, p, rot, { mode, d, scale, offset, width, color, dash, wFull, alpha, glow, occlude })`:
+  edges split at w = 0, coloured by w, kata dashed. Returns projected `V3[]` (for dots and labels).
+- `drawSlice(r, sliceW(...), { color, wash, outline, width, offset, scale })`: hatched section + occluded outline.
+- `drawGizmo(r, rot, { viewport?, size? })`: axis inset with ana/kata w arm; returns tip screen points for labels.
+- `OrbitCam`: `update(input, dt, idleSpin)`, `travel` (degrees), `resetTravel()`, `apply(r, extra?)`, `opts()`.
+- `pickDirection(r, sx, sy, origin, candidates: V3[], prev)`: index of the world direction whose on-screen
+  projection best matches the stick (hysteresis 0.2), -1 at rest. Call after `r.camera`.
+- `inset(r, ui, id, viewport, caption, cam, draw)`: opaque framed sub-view with an italic caption; insets
+  are composed last. Restores the camera.
+
+## Input (`engine/input.ts`)
+`lx ly rx ry` (−1..1, radial deadzone; **ly/ry are +1 for stick up**), `lt rt` (0..1), `down(b)`,
+`pressed(b)` (one frame), `released(b)`, `any()`, `device: 'pad' | 'keys'`. Buttons
+`a b x y lb rb start select up down left right l3 r3`. Keys: WASD left stick, arrows right stick, Q/E LT/RT,
+IJKL d-pad, Space/Enter A, Backspace B, X X, R Y, [ ] LB/RB, Esc/Tab Start. Start is taken by the router
+(contents); A only while the runner shows a card, "go on" or "turn the page". X, B, Y, LB, RB reach plates.
+`inject({ lx, ly, rx, ry, lt, rt, down: [...], press: [...], clear })`: axes hold until changed.
+
+## UI (`engine/ui.ts`)
+`ui.say(text)`, `ui.margin(text, by?)`, `ui.hints([{ key, label }])` with keys
+`a b x y lb rb lb/rb lt rt lt/rt ls rs dpad updown start select` (drawn glyphs follow `input.device`),
+`ui.label(id, text, xy | null, tone?: 'ink'|'soft'|'ana'|'kata'|'gold')` (set it every frame; unset labels
+fade), `ui.frame(id, viewport | null, caption)`, `ui.title(numeral | null, title, epigraph?)`, `ui.corner(html)`,
+`ui.clear()`. Text is typeset: "quotes", 'apostrophes', -- en, --- em, ... ellipsis, `*italic*`, and the words
+ana / kata coloured and underlined (solid / dotted).
+
+## Audio (`engine/audio.ts`)
+Started on the first key, click or pad input. Just-intoned drone on D (1/1, 3/2, 2/1, breathing on 23/31/47 s
+LFOs), four axis voices (1/1, 3/2, 2/1, 5/2 above D3: sine + quiet triangle), lowpass ≤ ~3 kHz, noise reverb.
+`audio.mood({ level, voices, root, bright })` (glides, attacks ≥ 1.5 s), `audio.axis(i, cents)` (±6: beating
+= misalignment), `audio.ana(v)` (−1..1: filter, w voice bent toward a pure fifth, pan), `audio.chime(degree)`
+(two-partial glass tone, soft 60 ms swell, ≥ 4 s apart, never the same degree twice; the runner chimes each
+beat), `audio.night(t)`, `audio.mute(b)`. No-ops without Web Audio or with `?mute=1`. Slow chord shifts every 90–180 s.
+
+## Pages, save, params
+Title → contents (plates I–VII by numeral; unbuilt faint and skipped, visited inked, finished with a gold
+dot; Colophon last) → plate → A turns to the next built plate. Save: localStorage `ana-kata/v1`
+`{ visited, finished, last }`. Params: `?plate=0..7|title|contents|colophon`, `&beat=k`, `&mute=1`,
+`&still=1` (no idle motion, no title card, instant fades), `&night=1` (dev: night palette anywhere).
+
+## Driving and screenshots
+`node tools/shoot.cjs "plate=0&beat=1&mute=1&still=1" out.png [waitMs]` (`GPU=1` for the real GPU;
+SwiftShader otherwise, so do not judge speed from it). `window.__ak`:
+`state()` → `{ page, plate, beat, beatCount, done, finished, phase, night, audio, device, save, …plate.debug(s) }`,
+`goto(plate, beat)`, `inject(input)`, `step(seconds)` (synchronous 1/60 s frames, renders the last).
+Example: `__ak.goto(0,0); __ak.inject({ lx: 1 }); __ak.step(2); __ak.state().beat // → 1`.
+DOM fades use real-time timers, so check overlay text after a short real wait, not just after `step`.
+
+## Fonts
+Newsreader (variable, optical size; Production Type) and IBM Plex Mono 400/500 (IBM), bundled from
+`@fontsource-variable/newsreader` and `@fontsource/ibm-plex-mono`; both SIL Open Font License 1.1
+(see each package's LICENSE). No network at runtime.

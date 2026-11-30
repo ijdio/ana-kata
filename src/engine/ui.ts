@@ -66,6 +66,7 @@ export class UI {
   private marginEl: HTMLElement; private marginKey = '';
   private hintEl: HTMLElement; private hintKey = ''; private hintList: Hint[] = []; private hintDevice = '';
   private labelLayer: HTMLElement; private labels = new Map<string, { el: HTMLElement; text: string; seen: boolean }>();
+  private frames = new Map<string, { el: HTMLElement; key: string; seen: boolean }>();
   private pageEl: HTMLElement; private pageCur: HTMLElement | null = null;
   private cornerEl: HTMLElement;
 
@@ -154,6 +155,29 @@ export class UI {
     } else l.el.classList.remove('on');
   }
 
+  /** A hairline frame around an inset viewport (screen fractions, top-left origin) with an italic caption.
+   *  Like labels, frames not set in a frame fade out. inset() in helpers.ts calls this for you. */
+  frame(id: string, vp: [number, number, number, number] | null, caption = ''): void {
+    let f = this.frames.get(id);
+    if (!f) {
+      const el = document.createElement('div'); el.className = 'frame'; this.labelLayer.appendChild(el);
+      f = { el, key: '', seen: false }; this.frames.set(id, f);
+    }
+    if (!vp) { f.el.classList.remove('on'); return; }
+    const key = vp.join(',') + '|' + caption;
+    if (key !== f.key) {
+      f.key = key;
+      Object.assign(f.el.style, { left: `${vp[0] * 100}%`, top: `${vp[1] * 100}%`, width: `${vp[2] * 100}%`, height: `${vp[3] * 100}%` });
+      f.el.innerHTML = caption ? `<span>${smart(caption, { anaKata: false })}</span>` : '';
+    }
+    f.el.classList.add('on'); f.seen = true;
+  }
+
+  /** Pulse the live hints once (the runner does this after 45 s in a beat). */
+  pulseHints(): void {
+    this.hintEl.classList.remove('pulse'); void this.hintEl.offsetWidth; this.hintEl.classList.add('pulse');
+  }
+
   /** Small running head, top left (e.g. "Plate II · The Shadow"). */
   corner(html: string): void { if (this.cornerEl.innerHTML !== html) this.cornerEl.innerHTML = html; this.cornerEl.classList.toggle('on', !!html); }
 
@@ -172,6 +196,7 @@ export class UI {
   /** Call once per frame after the plate has drawn: labels not set this frame fade, hint glyphs follow the device. */
   update(): void {
     for (const l of this.labels.values()) { if (!l.seen) l.el.classList.remove('on'); l.seen = false; }
+    for (const f of this.frames.values()) { if (!f.seen) f.el.classList.remove('on'); f.seen = false; }
     this.renderHints();
   }
 
@@ -180,6 +205,8 @@ export class UI {
     this.say(''); this.margin(''); this.hints([]); this.title(null); this.corner('');
     for (const l of this.labels.values()) l.el.remove();
     this.labels.clear();
+    for (const f of this.frames.values()) f.el.remove();
+    this.frames.clear();
   }
 
   /** Make transitions instant (for ?still=1 screenshots). */

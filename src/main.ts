@@ -64,7 +64,7 @@ function showTitle(): void {
   page = 'title'; runner = null; ui.clear();
   ui.page(el(`
     <header><h1>Ana Kata</h1>
-    <p class="sub">${smart('Seven plates on seeing the fourth dimension', { anaKata: false })}</p></header>
+    <p class="sub">${smart('Seven plates on the fourth dimension', { anaKata: false })}</p></header>
     <footer><span class="press">${glyph('a', input.device)}<b>begin</b></span></footer>`, 'title-page'));
 }
 
@@ -180,6 +180,7 @@ function flick(v: number, dir: number): boolean {
 
 // The title and contents pages are drawn as a plate too: a slowly turning tesseract.
 function drawBackdrop(): void {
+  if (page === 'colophon') return;
   const t = ctx.time;
   const title = page === 'title';
   // full-screen camera; the figure is placed by shifting the target (no viewport edge to clip the ground)

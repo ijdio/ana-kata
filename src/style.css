@@ -147,3 +147,13 @@ em { font-style: italic; }
 
 .colophon-page .cols { columns: 2; column-gap: calc(80 * var(--u)); width: calc(1300 * var(--u)); }
 .colophon-page p { margin: 0 0 calc(18 * var(--u)); font-size: calc(26 * var(--u)); line-height: 1.5; text-wrap: pretty; hyphens: auto; }
+
+/* inset frames */
+.frame { position: absolute; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--soft) 70%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--soft) 25%, transparent); outline-offset: calc(4 * var(--u));
+  opacity: 0; transition: opacity 600ms ease; }
+.frame.on { opacity: 1; }
+.frame span { position: absolute; left: 0; right: 0; top: 100%; margin-top: calc(12 * var(--u)); text-align: center;
+  font-style: italic; font-size: calc(18 * var(--u)); color: var(--soft); }
+.hints.pulse { animation: pulse 2.4s ease-in-out 1; }
+@keyframes pulse { 30% { opacity: .35; } 60% { opacity: 1; color: var(--ink); } }

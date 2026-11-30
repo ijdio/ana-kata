@@ -23,6 +23,7 @@ export interface CameraOpts {
   yaw: number; pitch: number; dist: number;
   target?: V3; fov?: number;                    // fov in degrees (default 30)
   viewport?: [number, number, number, number]; // x, y, w, h as fractions of the screen, origin top-left
+  inset?: boolean;   // opaque: the view blanks its rectangle (paper) and covers views drawn before it
 }
 export interface MeshOpts { color: RGBA; hatch?: boolean; wash?: boolean }
 
@@ -198,7 +199,8 @@ vec3 nightMap(vec3 c, float t){
   float LP = dot(uPaperC, W), LI = dot(uInkC, W);
   float L = dot(c, W);
   float k = clamp((LP - L)/(LP - LI), 0., 1.15);
-  vec3 n = mix(uNightC, uPaperC, k) + (c - L)*1.05;
+  vec3 rel = (c - L) - mix(uPaperC - LP, uInkC - LI, clamp(k, 0., 1.));   // chroma beyond the paper's/ink's own
+  vec3 n = mix(uNightC, uPaperC, k) + rel*1.05;
   return mix(c, clamp(n, 0., 1.), t);
 }`;
 const BRIGHT_FS = GLSL_COMMON + `
@@ -256,7 +258,7 @@ interface View {
   vp: [number, number, number, number]; // device px, GL origin bottom-left
   css: [number, number, number, number]; // CSS px, origin top-left
   vpm: Float32Array; view: Float32Array; dist: number;
-  lines: FBuf; occ: FBuf; hatch: FBuf; wash: FBuf; ground: { y: number; size: number } | null;
+  lines: FBuf; occ: FBuf; hatch: FBuf; wash: FBuf; ground: { y: number; size: number } | null; inset: boolean;
 }
 
 function perspective(fovy: number, aspect: number, near: number, far: number): Float32Array {
@@ -406,9 +408,9 @@ export class Renderer {
     const eye: V3 = [t[0] + o.dist * Math.cos(p) * Math.sin(o.yaw), t[1] + o.dist * Math.sin(p), t[2] + o.dist * Math.cos(p) * Math.cos(o.yaw)];
     const view = lookAt(eye, t);
     const proj = perspective(((o.fov ?? 30) * Math.PI) / 180, Math.max(1e-3, css[2] / Math.max(1, css[3])), o.dist * 0.05, o.dist * 12);
-    const v = this.pool.pop() ?? { vp, css, vpm: view, view, dist: 0, lines: new FBuf(), occ: new FBuf(), hatch: new FBuf(), wash: new FBuf(), ground: null };
+    const v = this.pool.pop() ?? { vp, css, vpm: view, view, dist: 0, lines: new FBuf(), occ: new FBuf(), hatch: new FBuf(), wash: new FBuf(), ground: null, inset: false };
     v.vp = vp; v.css = css; v.view = view; v.vpm = mul4(proj, view); v.dist = o.dist;
-    v.lines.n = 0; v.occ.n = 0; v.hatch.n = 0; v.wash.n = 0; v.ground = null;
+    v.lines.n = 0; v.occ.n = 0; v.hatch.n = 0; v.wash.n = 0; v.ground = null; v.inset = !!o.inset;
     this.views.push(v); this.cur = v;
   }
 
@@ -498,6 +500,8 @@ export class Renderer {
     const gl = this.gl; const P = palette; const d = this.dpr;
     const paper3 = [P.paper[0], P.paper[1], P.paper[2]] as const;
     gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
+    // insets go last, whatever order they were drawn in, so the views restored after them cannot cover them
+    this.views = [...this.views.filter((v) => !v.inset), ...this.views.filter((v) => v.inset)];
 
     // 1. scene
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo['scene']!);
@@ -508,6 +512,13 @@ export class Renderer {
     gl.clearBufferfv(gl.DEPTH, 0, [1]);
     for (const v of this.views) {
       gl.viewport(v.vp[0], v.vp[1], v.vp[2], v.vp[3]);
+      if (v.inset) {
+        gl.enable(gl.SCISSOR_TEST); gl.scissor(v.vp[0], v.vp[1], v.vp[2], v.vp[3]);
+        gl.depthMask(true);
+        gl.clearBufferfv(gl.COLOR, 0, [P.paper[0], P.paper[1], P.paper[2], 1]);
+        gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]); gl.clearBufferfv(gl.DEPTH, 0, [1]);
+        gl.disable(gl.SCISSOR_TEST);
+      }
       if (v.ground) {
         const u = this.use('ground');
         gl.uniformMatrix4fv(u['uVP']!, false, v.vpm); gl.uniform1f(u['uY']!, v.ground.y); gl.uniform1f(u['uSize']!, v.ground.size);
@@ -537,21 +548,28 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo['ink']!);
     gl.viewport(0, 0, this.width, this.height);
     gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.BLEND);
-    {
+    const composite = () => {
       const u = this.use('composite');
       this.bindTex(0, 'col', u['uCol']); this.bindTex(1, 'aux', u['uAux']);
       gl.uniform2f(u['uTexel']!, 1 / this.width, 1 / this.height); gl.uniform1f(u['uDpr']!, d);
       gl.uniform3f(u['uInk']!, P.ink[0], P.ink[1], P.ink[2]);
       gl.bindVertexArray(this.emptyVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
-    }
+    };
+    composite();
 
     // 3. lines and dots
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     {
-      const u = this.use('line');
-      gl.uniform3f(u['uPaper']!, ...paper3); gl.uniform1f(u['uDpr']!, d);
-      gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
       for (const v of this.views) {
+        if (v.inset) {   // re-composite this rectangle over the lines of earlier views
+          gl.disable(gl.BLEND); gl.viewport(0, 0, this.width, this.height);
+          gl.enable(gl.SCISSOR_TEST); gl.scissor(v.vp[0], v.vp[1], v.vp[2], v.vp[3]);
+          composite();
+          gl.disable(gl.SCISSOR_TEST); gl.enable(gl.BLEND);
+        }
+        const u = this.use('line');
+        gl.uniform3f(u['uPaper']!, ...paper3); gl.uniform1f(u['uDpr']!, d);
+        gl.bindVertexArray(this.lineVao); gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
         gl.viewport(v.vp[0], v.vp[1], v.vp[2], v.vp[3]);
         gl.uniformMatrix4fv(u['uVP']!, false, v.vpm); gl.uniformMatrix4fv(u['uV']!, false, v.view);
         gl.uniform2f(u['uRes']!, v.vp[2], v.vp[3]); gl.uniform1f(u['uRef']!, v.dist);
