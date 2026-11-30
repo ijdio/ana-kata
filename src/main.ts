@@ -1,71 +1,221 @@
-// Placeholder: rotating wireframe tesseract in raw WebGL2. To be replaced.
+// Boot, loop, router (title → contents → plate → … → colophon), silent save, URL params, window.__ak.
+import '@fontsource-variable/newsreader/opsz.css';
+import '@fontsource-variable/newsreader/opsz-italic.css';
+import '@fontsource/ibm-plex-mono/latin-400.css';
+import '@fontsource/ibm-plex-mono/latin-500.css';
+import './style.css';
+import { Renderer } from './engine/render';
+import { Input, type InputInject } from './engine/input';
+import { Audio } from './engine/audio';
+import { UI, glyph, smart } from './engine/ui';
+import { PlateRunner, type Ctx } from './engine/plate';
+import { drawPolytope } from './engine/draw4';
+import { mul, rotPlane, W, X, Y, Z } from './engine/math4';
+import { tesseract } from './engine/polytopes';
+import { contents, plateFor } from './plates/index';
+
+// ---------------------------------------------------------------------------------------------- params
+const q = new URLSearchParams(location.search);
+const P = {
+  plate: q.get('plate'),                 // 0..7, or title | contents | colophon
+  beat: Number(q.get('beat') ?? 0) || 0,
+  mute: q.get('mute') === '1',
+  still: q.get('still') === '1',
+  night: q.get('night') === '1',         // dev: force the night palette anywhere
+};
+
+// ---------------------------------------------------------------------------------------------- boot
 const canvas = document.getElementById('c') as HTMLCanvasElement;
-const gl = canvas.getContext('webgl2');
-if (!gl) throw new Error('WebGL2 unavailable');
+const r = new Renderer(canvas);
+r.still = P.still;
+const input = new Input();
+const audio = new Audio({ mute: P.mute });
+const ui = new UI(document.getElementById('ui')!, input);
+ui.instant = P.still;
+input.onFirst = () => audio.start();
 
-const vs = `#version 300 es
-in vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }`;
-const fs = `#version 300 es
-precision mediump float; out vec4 o; void main(){ o = vec4(.4, .9, 1., 1.); }`;
-function shader(type: number, src: string): WebGLShader {
-  const s = gl!.createShader(type)!;
-  gl!.shaderSource(s, src);
-  gl!.compileShader(s);
-  if (!gl!.getShaderParameter(s, gl!.COMPILE_STATUS)) throw new Error(gl!.getShaderInfoLog(s) ?? 'shader');
-  return s;
+const ctx: Ctx = { r, input, audio, ui, time: 0, dt: 0, still: P.still };
+
+// ---------------------------------------------------------------------------------------------- save
+interface Save { visited: number[]; finished: number[]; last: number }
+const KEY = 'ana-kata/v1';
+function load(): Save {
+  try { const s = JSON.parse(localStorage.getItem(KEY) ?? '') as Save; if (Array.isArray(s.visited)) return s; } catch { /* first run */ }
+  return { visited: [], finished: [], last: 1 };
 }
-const prog = gl.createProgram()!;
-gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs));
-gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
-gl.linkProgram(prog);
-if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) ?? 'link');
-gl.useProgram(prog);
+const save = load();
+function store(): void { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch { /* private mode: play on */ } }
+const mark = (list: number[], n: number) => { if (!list.includes(n)) list.push(n); };
 
-const verts: number[][] = [];
-for (let i = 0; i < 16; i++) verts.push([0, 1, 2, 3].map((b) => ((i >> b) & 1 ? 1 : -1)));
-const edges: number[] = [];
-for (let i = 0; i < 16; i++) for (let b = 0; b < 4; b++) if (!((i >> b) & 1)) edges.push(i, i | (1 << b));
+// ---------------------------------------------------------------------------------------------- router
+type Page = 'title' | 'contents' | 'colophon' | 'plate';
+let page: Page = 'title';
+let runner: PlateRunner | null = null;
+let plateN = -1;
+let cursor = 0;            // contents selection, index into contents + colophon
+let nightT = 0;
+const tess = tesseract();
 
-const buf = gl.createBuffer();
-gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-const loc = gl.getAttribLocation(prog, 'p');
-gl.enableVertexAttribArray(loc);
-gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-const data = new Float32Array(edges.length * 2);
-
-function project(v: number[], t: number): [number, number] {
-  let [x, y, z, w] = v as [number, number, number, number];
-  let c = Math.cos(t), s = Math.sin(t);
-  [x, w] = [x * c - w * s, x * s + w * c];
-  c = Math.cos(t * 0.7); s = Math.sin(t * 0.7);
-  [y, z] = [y * c - z * s, y * s + z * c];
-  const k1 = 1 / (3 - w), k2 = 1 / (3 - z * k1 * 1.5);
-  return [x * k1 * k2 * 2.2, y * k1 * k2 * 2.2];
+function el(html: string, cls: string): HTMLElement {
+  const d = document.createElement('div'); d.className = cls; d.innerHTML = html; return d;
 }
 
-function frame(ms: number): void {
-  const g = gl!;
-  const dpr = devicePixelRatio || 1;
-  const w = Math.floor(innerWidth * dpr), h = Math.floor(innerHeight * dpr);
-  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-  g.viewport(0, 0, w, h);
-  g.clearColor(0.02, 0.03, 0.06, 1);
-  g.clear(g.COLOR_BUFFER_BIT);
-  const t = ms / 1000 * 0.6, aspect = w / h;
-  const pts = verts.map((v) => project(v, t));
-  edges.forEach((e, i) => { data[i * 2] = pts[e]![0] / aspect; data[i * 2 + 1] = pts[e]![1]; });
-  g.bufferData(g.ARRAY_BUFFER, data, g.DYNAMIC_DRAW);
-  g.drawArrays(g.LINES, 0, edges.length);
-  requestAnimationFrame(frame);
+function showTitle(): void {
+  page = 'title'; runner = null; ui.clear();
+  ui.page(el(`
+    <header><h1>Ana Kata</h1>
+    <p class="sub">${smart('Seven plates on seeing the fourth dimension', { anaKata: false })}</p></header>
+    <footer><span class="press">${glyph('a', input.device)}<b>begin</b></span></footer>`, 'title-page'));
 }
-requestAnimationFrame(frame);
 
-const known = new Set<number>();
-function scanPads(): void {
-  for (const p of navigator.getGamepads()) {
-    if (p && !known.has(p.index)) { known.add(p.index); console.log(`gamepad ${p.index}: ${p.id}`); }
+function contentsHtml(): string {
+  const rows = contents.map((s, i) => {
+    const st = !s.plate ? 'unbuilt' : save.visited.includes(s.n) ? 'visited' : 'built';
+    const fin = save.finished.includes(s.n) ? '<i class="fin" title="finished"></i>' : '';
+    return `<li class="${st}${i === cursor ? ' sel' : ''}"><span class="num">${s.numeral}</span>
+      <span class="t">${smart(s.title, { anaKata: false })}${fin}</span><span class="idea">${smart(s.idea)}</span></li>`;
+  }).join('');
+  const col = `<li class="built colophon${cursor === contents.length ? ' sel' : ''}"><span class="num">❧</span><span class="t">Colophon</span><span class="idea">sources and thanks</span></li>`;
+  return `<h2>Contents</h2><ol>${rows}${col}</ol>
+    <footer>${hintRow([['updown', 'choose'], ['a', 'open'], ['b', 'back']])}</footer>`;
+}
+const hintRow = (h: [string, string][]) => h.map(([k, l]) => `<span class="hint">${glyph(k, input.device)}<b>${l}</b></span>`).join('');
+
+let contentsEl: HTMLElement | null = null;
+function showContents(): void {
+  page = 'contents'; runner = null; ui.clear();
+  // start on the last plate played, or the first unvisited one
+  const ok = (i: number) => i === contents.length || !!contents[i]!.plate;
+  const idx = contents.findIndex((s) => s.n === save.last);
+  cursor = idx >= 0 && ok(idx) ? idx : Math.max(0, contents.findIndex((s) => s.plate && !save.visited.includes(s.n)));
+  if (!ok(cursor)) cursor = contents.length;
+  contentsEl = el(contentsHtml(), 'contents-page');
+  ui.page(contentsEl);
+  r.night(0);
+}
+function refreshContents(): void { if (contentsEl) contentsEl.innerHTML = contentsHtml(); }
+
+function showColophon(): void {
+  page = 'colophon'; runner = null; ui.clear();
+  ui.page(el(`<h2>Colophon</h2>
+    <div class="cols"><p>${smart('*Ana Kata* is a set of seven plates after the nineteenth-century treatises on the fourth dimension: C. H. Hinton’s *A New Era of Thought* (1888) and *The Fourth Dimension* (1904), Alicia Boole Stott’s sections of the regular polytopes (1900), E. Jouffret’s *Traité élémentaire de géométrie à quatre dimensions* (1903), and Claude Bragdon’s *A Primer of Higher Space* (1913).', { anaKata: false })}</p>
+    <p>${smart('The words *ana* and *kata* are Hinton’s. Set in Newsreader by Production Type and IBM Plex Mono, both under the SIL Open Font License.', { anaKata: false })}</p></div>
+    <footer>${hintRow([['b', 'back']])}</footer>`, 'colophon-page'));
+}
+
+function openPlate(n: number, beat = 0, card?: boolean): void {
+  const p = plateFor(n);
+  if (!p) { showContents(); return; }
+  ui.page(null);
+  page = 'plate'; plateN = n;
+  ctx.time = 0;
+  runner = new PlateRunner(p, ctx, beat, { card: card ?? (beat === 0 && !P.still) });
+  if (n > 0) { mark(save.visited, n); save.last = n; store(); }
+  runner.onFinish = () => { if (n > 0) { mark(save.finished, n); store(); } };
+  runner.onTurn = () => {
+    const next = contents.find((s) => s.n > n && s.plate);
+    if (next) openPlate(next.n); else showContents();
+  };
+}
+
+function route(where: string | number, beat = 0): void {
+  if (where === 'title') showTitle();
+  else if (where === 'contents') showContents();
+  else if (where === 'colophon') showColophon();
+  else openPlate(Number(where), beat);
+}
+
+// ---------------------------------------------------------------------------------------------- frame
+let idle = 0;
+function frame(dt: number, render = true): void {
+  input.update(dt);
+  ctx.dt = dt;
+  if (!P.still) idle += dt;
+  if (page !== 'plate') ctx.time = idle;
+  audio.update(dt);
+
+  if (input.pressed('start') && page !== 'contents') { showContents(); }
+  else if (page === 'title') { if (input.pressed('a')) showContents(); }
+  else if (page === 'contents') {
+    const n = contents.length + 1;
+    const step = (d: number) => {
+      let c = cursor;
+      for (let k = 0; k < n; k++) { c = (c + d + n) % n; if (c === contents.length || contents[c]!.plate) break; }
+      cursor = c; refreshContents();
+    };
+    const v = Math.abs(input.ly) > Math.abs(input.ry) ? input.ly : input.ry;
+    if (input.pressed('down') || flick(v, -1)) step(1);
+    if (input.pressed('up') || flick(v, 1)) step(-1);
+    if (input.pressed('a')) { if (cursor === contents.length) showColophon(); else if (contents[cursor]!.plate) openPlate(contents[cursor]!.n); }
+    else if (input.pressed('b')) showTitle();
+  } else if (page === 'colophon') { if (input.pressed('b') || input.pressed('a')) showContents(); }
+  else if (runner) {
+    if (!P.still) ctx.time += dt;
+    runner.update(ctx);
   }
+
+  // night: eased, only on the night plate (or ?night=1)
+  const nightGoal = P.night || (page === 'plate' && runner?.plate.night) ? 1 : 0;
+  nightT += (nightGoal - nightT) * Math.min(1, dt * (P.still ? 60 : 0.8));
+  if (Math.abs(nightGoal - nightT) < 1e-3) nightT = nightGoal;
+  audio.night(nightT);
+  ui.setNight(nightT);
+
+  if (!render) return;
+  r.begin(dt);
+  r.night(nightT);
+  if (page === 'plate' && runner) runner.draw(ctx);
+  else drawBackdrop();
+  r.end();
+  ui.update();
 }
-addEventListener('gamepadconnected', (e) => console.log(`gamepad connected: ${e.gamepad.id}`));
-setInterval(scanPads, 1000);
-(window as unknown as { __done: boolean }).__done = true;
+
+// Stick flicks act like d-pad presses on menu pages.
+let flickArmed = true;
+function flick(v: number, dir: number): boolean {
+  if (Math.abs(v) < 0.3) { flickArmed = true; return false; }
+  if (flickArmed && Math.sign(v) === dir && Math.abs(v) > 0.6) { flickArmed = false; return true; }
+  return false;
+}
+
+// The title and contents pages are drawn as a plate too: a slowly turning tesseract.
+function drawBackdrop(): void {
+  const t = ctx.time;
+  const title = page === 'title';
+  // full-screen camera; the figure is placed by shifting the target (no viewport edge to clip the ground)
+  r.camera({ yaw: 0.6 + t * 0.02, pitch: 0.3, dist: title ? 7.4 : 6.4, fov: 28, target: title ? [0, -0.15, 0] : [-1.25, 0, 0] });
+  const rot = mul(rotPlane(X, W, 0.6 + t * 0.11), mul(rotPlane(Y, Z, 0.35), rotPlane(Y, W, 0.25 + t * 0.07)));
+  drawPolytope(r, tess, rot, { width: title ? 1.6 : 1.3, alpha: title ? 1 : 0.55 });
+  if (title) r.ground(-1.05, 2.6);
+}
+
+// ---------------------------------------------------------------------------------------------- loop
+let last = performance.now();
+function loop(now: number): void {
+  const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
+  last = now;
+  frame(dt);
+  requestAnimationFrame(loop);
+}
+
+// ---------------------------------------------------------------------------------------------- __ak
+declare global { interface Window { __ak: unknown } }
+window.__ak = {
+  state: () => ({
+    page, plate: page === 'plate' ? plateN : null, beat: runner?.beat ?? null, beatCount: runner?.plate.beats.length ?? 0,
+    done: runner?.complete ?? false, finished: runner?.finished ?? false, phase: runner?.phase ?? null,
+    night: nightT, audio: audio.running, device: input.device, save,
+    ...(runner?.plate.debug ? runner.plate.debug(runner.s) : {}),
+  }),
+  goto: (plate: number | string, beat = 0) => route(plate, beat),
+  inject: (p: InputInject) => input.inject(p),
+  /** Advance the simulation by `seconds` in 1/60 s steps, synchronously; renders the last step. */
+  step: (seconds: number) => {
+    const n = Math.max(1, Math.round(seconds * 60));
+    for (let k = 0; k < n; k++) frame(1 / 60, k === n - 1);
+  },
+};
+
+// ---------------------------------------------------------------------------------------------- start
+route(P.plate ?? 'title', P.beat);
+requestAnimationFrame(loop);
