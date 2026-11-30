@@ -21,7 +21,9 @@ export interface InputInject {
 
 export class Input {
   lx = 0; ly = 0; rx = 0; ry = 0; lt = 0; rt = 0;
-  device: 'pad' | 'keys' = 'keys';
+  /** Which glyph set to show. Starts as 'pad' (the target is a handheld; Chrome hides the pad until its first press).
+   *  Becomes 'keys' only after two real key presses within 5 s, and goes back to 'pad' on any pad input. */
+  device: 'pad' | 'keys' = 'pad';
   /** Called once on the first real user input (to start audio). */
   onFirst: (() => void) | null = null;
   private cur = new Set<Button>();
@@ -32,11 +34,19 @@ export class Input {
   private injDown = new Set<Button>();
   private injPress = new Set<Button>();
   private fired = false;
+  private keyTaps: number[] = [];
+  private latchedAxes = new Set<string>();
+  private latchedBtn = new Set<Button>();
 
   constructor(target: Window = window) {
     target.addEventListener('keydown', (e) => {
       if (KEY_BUTTON[e.code] || KEY_AXES.has(e.code)) e.preventDefault();
-      this.keys.add(e.code); this.device = 'keys'; this.first();
+      this.keys.add(e.code); this.first();
+      if (!e.repeat) {
+        const now = performance.now();
+        this.keyTaps = this.keyTaps.filter((t) => now - t < 5000); this.keyTaps.push(now);
+        if (this.keyTaps.length >= 2) this.device = 'keys';
+      }
     });
     target.addEventListener('keyup', (e) => this.keys.delete(e.code));
     target.addEventListener('blur', () => this.keys.clear());
@@ -50,6 +60,15 @@ export class Input {
   released(b: Button): boolean { return !this.cur.has(b) && this.prev.has(b); }
   /** Any button pressed this frame. */
   any(): boolean { for (const b of this.cur) if (!this.prev.has(b)) return true; return false; }
+
+  /** Call at any scene change (the runner does so at every beat, card and plate change). Every analog axis and
+   *  trigger then reads 0 until it has physically returned to rest (< 0.1), and every button held right now is
+   *  ignored (neither down() nor pressed()) until it is released. */
+  latch(): void {
+    for (const k of ['lx', 'ly', 'rx', 'ry', 'lt', 'rt'] as const) { this.latchedAxes.add(k); this[k] = 0; }
+    for (const b of this.cur) this.latchedBtn.add(b);
+    this.cur = new Set();
+  }
 
   inject(p: InputInject): void {
     if (p.clear) { this.inj = {}; this.injDown.clear(); this.injPress.clear(); }
@@ -90,6 +109,13 @@ export class Input {
     for (const b of this.injDown) this.cur.add(b);
     for (const b of this.injPress) this.cur.add(b);
     this.injPress.clear();
+
+    // latch: held-through input stays silent until released
+    for (const k of this.latchedAxes) {
+      const key = k as 'lx' | 'ly' | 'rx' | 'ry' | 'lt' | 'rt';
+      if (Math.abs(this[key]) < 0.1) this.latchedAxes.delete(k); else this[key] = 0;
+    }
+    for (const b of this.latchedBtn) { if (this.cur.has(b)) this.cur.delete(b); else this.latchedBtn.delete(b); }
   }
 }
 
