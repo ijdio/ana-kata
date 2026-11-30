@@ -2,9 +2,11 @@
 // cells, the rolling "print book" (which roll prints, which is refused, undo, wipe), folding an arbitrary
 // rolled net along its roll tree, and drawing cells and bodies in the "Plate" style.
 //
-// Projection. A body resting on the floor (w = 0 for the tesseract) extends ana, w >= 0. It is seen from a 4D
-// eye on the kata side, so whatever lies further ana looks smaller:  xyz' = c + (xyz - c) * d / (d + w),
-// with c the body's own centre. Anything at w = 0 (the room, the prints) is drawn at its true place.
+// Projection, as in plate II. The lamp hangs ana of the room at w = L and the shadow falls here, so what lies
+// further ana (nearer the lamp) is drawn larger:  xyz' = c + (xyz - c) * L / (L - w),  c the body's own centre.
+// A tesseract resting in the room on one cell (w = 0) extends ana: the cell that is here is drawn at its true
+// place and size, and its shadow opens around it (the far cell is the outer box). Colour follows plate II's rule:
+// ink in the room, vermilion solid toward ana, blue dashed toward kata, weight falling with distance.
 import { apply, type M4, type V3, type V4 } from '../engine/math4';
 import { oppositeDir, roll, rollCenter, rollDirections, rollPose, startRoll, type RollAnim, type RollState } from '../engine/net';
 import { mix, palette, wColor, withAlpha, type RGBA, type Renderer } from '../engine/render';
@@ -77,9 +79,9 @@ export const place = (pose: { center: V4; orient: M4 }, p: V4): V4 => {
 };
 export const poseOf = (st: RollState): { center: V4; orient: M4 } => ({ center: rollCenter(st), orient: st.orient });
 
-/** The 4D eye sits kata of the body centre c: what lies further ana looks smaller. */
-export function proj(v: V4, c: V3, d: number): V3 {
-  const k = d / (d + Math.max(-0.9 * d, v[3]));
+/** The shadow of v cast by a lamp ana at w = L about the centre c: further ana is drawn larger. */
+export function proj(v: V4, c: V3, L: number): V3 {
+  const k = L / (L - Math.min(0.72 * L, v[3]));
   return [c[0] + (v[0] - c[0]) * k, c[1] + (v[1] - c[1]) * k, c[2] + (v[2] - c[2]) * k];
 }
 
@@ -144,22 +146,75 @@ export class Book {
     this.hist = [];
     return old;
   }
-  /** The first roll of a shortest path (over already-printed places) to a roll that prints; -1 if none. */
-  nudge(): number {
-    const n = rollDirections(this.dim);
+  /** Rolls that print, reachable from here over already-printed places (by 'back' rolls), nearest first. */
+  private reach(): { path: number[]; dir: number }[] {
+    const n = rollDirections(this.dim), out: { path: number[]; dir: number }[] = [];
     const seen = new Set([posKey(this.st.pos)]);
-    let frontier: { st: RollState; first: number }[] = [{ st: this.st, first: -1 }];
+    let frontier: { st: RollState; path: number[] }[] = [{ st: this.st, path: [] }];
     while (frontier.length) {
       const next: typeof frontier = [];
       for (const f of frontier) for (let d = 0; d < n; d++) {
         const v = this.judge(d, f.st);
-        const first = f.first < 0 ? d : f.first;
-        if (v.kind === 'print') return first;
-        if (v.kind === 'back' && !seen.has(posKey(v.next.pos))) { seen.add(posKey(v.next.pos)); next.push({ st: v.next, first }); }
+        if (v.kind === 'print') out.push({ path: f.path, dir: d });
+        else if (v.kind === 'back' && !seen.has(posKey(v.next.pos))) { seen.add(posKey(v.next.pos)); next.push({ st: v.next, path: [...f.path, d] }); }
       }
       frontier = next;
     }
-    return -1;
+    return out;
+  }
+  /** Roll along a path then dir (all legal), returning how many history entries were added. */
+  private walk(path: number[], dir: number): number {
+    for (const d of [...path, dir]) this.commit(this.judge(d));
+    return path.length + 1;
+  }
+  /** A copy that can be played forward and undone without touching this one. */
+  clone(): Book {
+    const b = Object.create(Book.prototype) as Book;
+    b.st = this.st; b.prints = [...this.prints]; b.hist = [...this.hist];
+    return b;
+  }
+  /** Can the rest still be printed from here without undoing? (Searches the partial nets; `limit` nodes, then
+   *  it gives the benefit of the doubt.) */
+  canFinish(limit = 6000): boolean {
+    const b = this.clone(), memo = new Set<string>();
+    let nodes = 0;
+    const key = () => b.prints.map((p) => p.cell + '@' + posKey(p.state.pos)).sort().join('|') + '#' + posKey(b.st.pos) + ':' + b.st.orient.join(',');
+    const rec = (): boolean => {
+      if (b.full) return true;
+      if (++nodes > limit) return true;
+      const k = key();
+      if (memo.has(k)) return false;
+      memo.add(k);
+      for (const c of b.reach()) {
+        const m = b.walk(c.path, c.dir);
+        const ok = rec();
+        for (let j = 0; j < m; j++) b.undo();
+        if (ok) return true;
+      }
+      return false;
+    };
+    return rec();
+  }
+  /** Boxed in: something is left to print and no single roll from here prints it (every way is refused or goes
+   *  back onto a print). The way on is back across the page (nudge), or undo. */
+  get stuck(): boolean {
+    if (this.full) return false;
+    for (let d = 0; d < rollDirections(this.dim); d++) if (this.judge(d).kind === 'print') return false;
+    return true;
+  }
+  /** Rolls back across the page before the nearest roll that prints (-1 if none prints at all). */
+  wayOut(): number { const c = this.reach()[0]; return c ? c.path.length : -1; }
+  /** The first roll of a shortest path (over already-printed places) to a roll that prints, preferring a print
+   *  after which the rest can still be printed; -1 if none. */
+  nudge(): number {
+    const all = this.reach();
+    for (const c of all) {
+      const b = this.clone();
+      b.walk(c.path, c.dir);
+      if (b.full || b.canFinish(1500)) return c.path.length ? c.path[0]! : c.dir;
+    }
+    const c = all[0];
+    return c ? (c.path.length ? c.path[0]! : c.dir) : -1;
   }
 }
 
@@ -192,11 +247,18 @@ interface HingeStep { pivot: V4; axis: number; sgn: number }
  *  Returns per print its cell's vertices in cellBox order. At t = 1 they are exactly the body's cells as it
  *  rests on the root print (when the root is where the body is, the net closes into the body itself). */
 export function foldNet(prints: Print[], root: number, t: number): V4[][] {
+  return foldBy(prints, root, () => t);
+}
+
+/** The roll tree about `root`: per print its own hinge (null for the root), the chain of prints whose hinges
+ *  carry it (itself first, then toward the root), and its depth. */
+function hingeTree(prints: Print[], root: number): { hinge: (HingeStep | null)[]; chain: number[][]; depth: number[] } {
   const dim = prints[0]!.state.dim, up = upOf(dim), fa = floorOf(dim);
-  const th = Math.min(1, Math.max(0, t)) * Math.PI / 2, cs = Math.cos(th), sn = Math.sin(th);
   const adj: number[][] = prints.map(() => []);
   prints.forEach((p, i) => { if (p.parent >= 0) { adj[i]!.push(p.parent); adj[p.parent]!.push(i); } });
-  const chain: HingeStep[][] = prints.map(() => []);
+  const hinge: (HingeStep | null)[] = prints.map(() => null);
+  const chain: number[][] = prints.map(() => []);
+  const depth = prints.map(() => 0);
   const seen = new Set([root]);
   const queue = [root];
   while (queue.length) {
@@ -207,24 +269,57 @@ export function foldNet(prints: Print[], root: number, t: number): V4[][] {
       const cu = rollCenter(prints[u]!.state), cv = rollCenter(prints[v]!.state);
       const pivot: V4 = [(cu[0] + cv[0]) / 2, (cu[1] + cv[1]) / 2, (cu[2] + cv[2]) / 2, (cu[3] + cv[3]) / 2];
       pivot[up] = 0;
-      const k = fa.findIndex((a) => Math.abs(cv[a]! - cu[a]!) > 0.5);
-      const axis = fa[k]!;
-      // v's chain: first its own hinge, then u's chain
-      chain[v] = [{ pivot, axis, sgn: Math.sign(cv[axis]! - cu[axis]!) }, ...chain[u]!];
+      const axis = fa[fa.findIndex((a) => Math.abs(cv[a]! - cu[a]!) > 0.5)]!;
+      hinge[v] = { pivot, axis, sgn: Math.sign(cv[axis]! - cu[axis]!) };
+      chain[v] = [v, ...chain[u]!];       // first its own hinge, then u's chain
+      depth[v] = depth[u]! + 1;
     }
   }
+  return { hinge, chain, depth };
+}
+
+/** Fold with each hinge at its own fraction (frac(i) for the hinge between print i and its neighbour toward the root). */
+export function foldBy(prints: Print[], root: number, frac: (i: number) => number): V4[][] {
+  const dim = prints[0]!.state.dim, up = upOf(dim);
+  const { hinge, chain } = hingeTree(prints, root);
+  const cs: number[] = [], sn: number[] = [];
+  prints.forEach((_, i) => { const th = Math.min(1, Math.max(0, frac(i))) * Math.PI / 2; cs[i] = Math.cos(th); sn[i] = Math.sin(th); });
   return prints.map((p, i) => {
     const pose = poseOf(p.state);
     return cellBox(dim, p.cell).verts.map((bv) => {
       const q = place(pose, bv);
-      for (const h of chain[i]!) {
+      for (const j of chain[i]!) {
+        const h = hinge[j]!;
         const d = h.sgn * (q[h.axis]! - h.pivot[h.axis]!), w = q[up]! - h.pivot[up]!;
-        q[h.axis] = h.pivot[h.axis]! + h.sgn * (d * cs - w * sn);
-        q[up] = h.pivot[up]! + d * sn + w * cs;
+        q[h.axis] = h.pivot[h.axis]! + h.sgn * (d * cs[j]! - w * sn[j]!);
+        q[up] = h.pivot[up]! + d * sn[j]! + w * cs[j]!;
       }
       return q;
     });
   });
+}
+
+/** The order the hinges close in: leaves first (deepest in the roll tree), so each turn carries a folded bundle. */
+export function foldOrder(prints: Print[], root: number): number[] {
+  const { depth } = hingeTree(prints, root);
+  return prints.map((_, i) => i).filter((i) => i !== root).sort((a, b) => depth[b]! - depth[a]! || a - b);
+}
+
+/** Fold one hinge at a time along the roll tree, each overlapping the next by `overlap`, as t goes 0 → 1.
+ *  prog[i]: print i's own hinge 0..1 (root 1); moving[i]: some hinge that carries print i is turning. */
+export function stagedFold(prints: Print[], root: number, t: number, overlap = 0.3): { cells: V4[][]; prog: number[]; moving: boolean[]; active: number } {
+  const order = foldOrder(prints, root), n = order.length;
+  const step = 1 - overlap, span = 1 + Math.max(0, n - 1) * step;
+  const prog = prints.map(() => 1);
+  let active = -1;
+  order.forEach((i, j) => {
+    const p = Math.min(1, Math.max(0, Math.min(1, Math.max(0, t)) * span - j * step));
+    prog[i] = ease(p);
+    if (p > 0 && p < 1 && active < 0) active = i;
+  });
+  const { chain } = hingeTree(prints, root);
+  const moving = prints.map((_, i) => chain[i]!.some((j) => prog[j]! > 1e-4 && prog[j]! < 1 - 1e-4));
+  return { cells: foldBy(prints, root, (i) => prog[i]!), prog, moving, active };
 }
 
 /** Is the net (a tesseract's) the cross of Corpus Hypercubus: a column of four with four more about one inner cube? */
@@ -267,31 +362,29 @@ export function autoBook(dim: 3 | 4, seed = 3): Book {
 }
 
 // ---------------------------------------------------------------------------------------------- motion
-/** One eased roll (or a refused nudge, which tips a little and settles back). ~0.6 s a quarter turn. */
+/** One eased roll or turn (or a refused nudge, which tips a little and settles back). Slow enough to watch:
+ *  the default 1.4 s; plate III's turn through w takes 2 s. */
 export class Motion {
   from: RollState; anim: RollAnim; to: RollState; t = 0; dur: number; refused: boolean;
-  constructor(from: RollState, anim: RollAnim, to: RollState, refused = false) {
-    this.from = from; this.anim = anim; this.to = to; this.refused = refused; this.dur = refused ? 0.7 : 0.62;
+  constructor(from: RollState, anim: RollAnim, to: RollState, refused = false, dur?: number) {
+    this.from = from; this.anim = anim; this.to = to; this.refused = refused; this.dur = dur ?? (refused ? 0.9 : 1.4);
   }
   get u(): number { return Math.min(1, this.t / this.dur); }
-  /** Rolled fraction 0..1 (a refusal rises to 0.16 and returns). */
-  get a(): number { return this.refused ? 0.16 * Math.sin(Math.PI * ease(this.u)) : ease(this.u); }
+  /** Rolled fraction 0..1, eased in and out (smootherstep); a refusal rises to 0.16 and returns. */
+  get a(): number {
+    const x = this.u;
+    return this.refused ? 0.16 * Math.sin(Math.PI * ease(x)) : x * x * x * (x * (6 * x - 15) + 10);
+  }
   get done(): boolean { return this.t >= this.dur; }
   pose(): { center: V4; orient: M4 } { return rollPose(this.from, this.anim, this.a); }
 }
 
 // ---------------------------------------------------------------------------------------------- drawing
-export interface CellLook {
-  colour: RGBA;
-  here: number;      // 0..1: how much this cell is in the room (hatched open box) vs shadow (faint tint)
-  tint?: number;     // shadow tint strength (default 1)
-  shrink?: number;   // shadow cells are drawn shrunk toward their centre (default 0.8)
-  fade?: number;     // overall 0..1
-  light?: V3;        // world direction of the renderer's light (lightOf): hatched faces lean toward it, so they stay pale
-  lean?: number;     // how far (default 0.55)
+/** Hinton's colour as hatching ink: the light ones are deepened so their lines still read on cream. */
+export function hatchInk(c: RGBA): RGBA {
+  const lum = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+  return mix(c, palette.ink, Math.min(0.42, Math.max(0, (lum - 0.42) * 1.1)));
 }
-
-const HATCH_AT = 0.12;   // below this much presence a cell is drawn as shadow
 
 /** Wind triangles (flat list of corners, 3 per triangle) counter-clockwise as seen from the eye, so the hatch
  *  shader never flips their normals (it lights back-facing triangles from behind). */
@@ -307,71 +400,71 @@ export function facing(tris: V3[], eye: V3): V3[] {
   return out;
 }
 
-/** Draw one projected cube (8 points in cellBox order) as a cell: in the room, a hatched open box in its colour
- *  (only the faces turned away from the eye, so it can be seen into); in shadow, a faint shrunken wash. */
-export function drawCell(r: Renderer, pts: V3[], box: Box, eye: V3, look: CellLook): void {
-  const fade = look.fade ?? 1;
-  if (fade <= 0.01) return;
+/** An open box: the faces of a projected cube (8 points in cellBox order) turned away from the eye, hatched in
+ *  `color`, so it can be seen into. The faces lean toward the renderer's light so they stay pale. */
+export function openBox(r: Renderer, pts: V3[], box: Box, eye: V3, color: RGBA, light?: V3, lean = 0.55): void {
   const c: V3 = [0, 0, 0];
   for (const p of pts) { c[0] += p[0] / 8; c[1] += p[1] / 8; c[2] += p[2] / 8; }
-  const here = Math.min(1, Math.max(0, look.here));
-  const sk = 1 - (1 - (look.shrink ?? 0.8)) * (1 - here);
-  const q = pts.map((p): V3 => [c[0] + (p[0] - c[0]) * sk, c[1] + (p[1] - c[1]) * sk, c[2] + (p[2] - c[2]) * sk]);
-  const hatch: number[] = [], hn: number[] = [], wash: number[] = [];
+  const hatch: number[] = [], hn: number[] = [];
   for (const f of box.faces) {
-    const [a, b, cc, d] = f.map((k) => q[k]!) as [V3, V3, V3, V3];
+    const [a, b, cc, d] = f.map((k) => pts[k]!) as [V3, V3, V3, V3];
     const fc: V3 = [(a[0] + b[0] + cc[0] + d[0]) / 4, (a[1] + b[1] + cc[1] + d[1]) / 4, (a[2] + b[2] + cc[2] + d[2]) / 4];
     const out: V3 = [fc[0] - c[0], fc[1] - c[1], fc[2] - c[2]];
     const toEye: V3 = [eye[0] - fc[0], eye[1] - fc[1], eye[2] - fc[2]];
-    const back = out[0] * toEye[0] + out[1] * toEye[1] + out[2] * toEye[2] < 0;
-    const tri = facing([a, b, cc, a, cc, d], eye);
-    if (here > HATCH_AT && back) {
-      const l = Math.hypot(out[0], out[1], out[2]) || 1, L = look.light, k = L ? look.lean ?? 0.55 : 0;
-      const n: V3 = [-out[0] / l + k * (L?.[0] ?? 0), -out[1] / l + k * (L?.[1] ?? 0), -out[2] / l + k * (L?.[2] ?? 0)];
-      const nl = Math.hypot(n[0], n[1], n[2]) || 1;
-      for (const p of tri) { hatch.push(...p); hn.push(n[0] / nl, n[1] / nl, n[2] / nl); }
-    } else if (here <= HATCH_AT) for (const p of tri) wash.push(...p);
+    if (out[0] * toEye[0] + out[1] * toEye[1] + out[2] * toEye[2] >= 0) continue;
+    const l = Math.hypot(out[0], out[1], out[2]) || 1, k = light ? lean : 0;
+    const n: V3 = [-out[0] / l + k * (light?.[0] ?? 0), -out[1] / l + k * (light?.[1] ?? 0), -out[2] / l + k * (light?.[2] ?? 0)];
+    const nl = Math.hypot(n[0], n[1], n[2]) || 1;
+    for (const p of facing([a, b, cc, a, cc, d], eye)) { hatch.push(...p); hn.push(n[0] / nl, n[1] / nl, n[2] / nl); }
   }
-  if (hatch.length) {
-    // colour drains toward the ana tint as the cell leaves the room
-    const col = mix(look.colour, mix(palette.ana, palette.paper, 0.35), Math.min(1, (1 - here) * 1.3));
-    r.mesh(hatch, hn, { color: mix(palette.paper, col, Math.min(1, fade * (0.5 + here))), hatch: true });
-  }
-  if (wash.length) {
-    const a = 0.075 * (look.tint ?? 1) * fade * (0.6 + here);
-    r.mesh(wash, null, { color: withAlpha(look.colour, a), wash: true });
-  }
-  if (here <= HATCH_AT && (look.tint ?? 1) > 0) {
-    const segs: number[] = [];
-    for (const [i, j] of box.edges) segs.push(...q[i]!, ...q[j]!);
-    r.lines(segs, { color: withAlpha(mix(look.colour, palette.ink, 0.2), 0.32 * fade * Math.min(2.2, look.tint ?? 1)), width: 0.9 });
-  }
+  if (hatch.length) r.mesh(hatch, hn, { color, hatch: true });
 }
 
-/** The tesseract's 32 edges (or the die's 12) for a pose, projected, coloured by w (ink in the room, ana away). */
-export function drawEdges(r: Renderer, dim: 3 | 4, pose: { center: V4; orient: M4 }, c: V3, d: number, o: { width?: number; alpha?: number } = {}): void {
-  const n = dim, alpha = o.alpha ?? 1;
-  const verts: V4[] = [];
-  for (let m = 0; m < 1 << n; m++) {
+export interface BodyLook {
+  strong?: number;   // width of edges in the room (default 2.6)
+  fine?: number;     // width of shadow edges at the room (default 1.25); falls with w
+  alpha?: number;
+  only?: number[];   // draw only the edges of these cells
+}
+/** The body's edges (a tesseract's 32, a die's 12) for a pose, by plate II's rule: in the room, strong ink; toward
+ *  ana, fine vermilion, solid; toward kata, blue dashed; weight and strength falling with distance. Returns the
+ *  projected vertices (vertex m has body axis b at +1/2 iff bit b of m is set). */
+export function drawBody(r: Renderer, dim: 3 | 4, pose: { center: V4; orient: M4 }, c: V3, L: number, o: BodyLook = {}): V3[] {
+  const strong = o.strong ?? 2.6, fine = o.fine ?? 1.25, alpha = o.alpha ?? 1;
+  const v4: V4[] = [];
+  for (let m = 0; m < 1 << dim; m++) {
     const v: V4 = [0, 0, 0, 0];
-    for (let b = 0; b < n; b++) v[b] = m >> b & 1 ? 0.5 : -0.5;
-    verts.push(place(pose, v));
+    for (let b = 0; b < dim; b++) v[b] = m >> b & 1 ? 0.5 : -0.5;
+    v4.push(place(pose, v));
   }
-  const segs: number[] = [], cols: number[] = [];
-  for (let i = 0; i < verts.length; i++) for (let b = 0; b < n; b++) {
+  const v3 = v4.map((v) => proj(v, c, L));
+  if (alpha <= 0.01) return v3;
+  const cellOf = (m: number, n: number) => { const out: number[] = []; for (let b = 0; b < dim; b++) if ((m >> b & 1) === (n >> b & 1)) out.push(2 * b + (m >> b & 1)); return out; };
+  const edges: { i: number; j: number; z: number }[] = [];
+  for (let i = 0; i < v4.length; i++) for (let b = 0; b < dim; b++) {
     if (i >> b & 1) continue;
-    const j = i | 1 << b, A = verts[i]!, B = verts[j]!;
-    segs.push(...proj(A, c, d), ...proj(B, c, d));
-    const ca = wColor(dim === 4 ? A[3] * 0.38 : 0), cb = wColor(dim === 4 ? B[3] * 0.38 : 0);
-    cols.push(...withAlpha(ca, alpha), ...withAlpha(cb, alpha));
+    const j = i | 1 << b;
+    if (o.only && !cellOf(i, j).some((k) => o.only!.includes(k))) continue;
+    const e = r.eye, A = v3[i]!, B = v3[j]!;
+    edges.push({ i, j, z: -Math.hypot((A[0] + B[0]) / 2 - e[0], (A[1] + B[1]) / 2 - e[1], (A[2] + B[2]) / 2 - e[2]) });
   }
-  r.lines(segs, { color: palette.ink, width: o.width ?? 1.6 }, new Float32Array(cols));
+  edges.sort((a, b) => a.z - b.z);     // far to near, so the halos cut the farther lines
+  for (const { i, j } of edges) {
+    const wa = dim === 4 ? v4[i]![3] : 0, wb = dim === 4 ? v4[j]![3] : 0;
+    const wm = Math.max(Math.abs(wa), Math.abs(wb)), wav = (wa + wb) / 2;
+    const room = 1 - ease(wm / 0.3);
+    const width = fine * (1 - 0.32 * Math.min(1, Math.abs(wav))) + (strong - fine) * room;
+    const fall = 1 - 0.3 * Math.min(1, Math.abs(wav));
+    const ca = withAlpha(wColor(wa * 0.75), alpha * fall), cb = withAlpha(wColor(wb * 0.75), alpha * fall);
+    r.lines([...v3[i]!, ...v3[j]!], { color: palette.ink, width, dash: wav < -1e-6 ? 6 : undefined, halo: 0.6 }, new Float32Array([...ca, ...cb]));
+  }
+  return v3;
 }
 
-/** Projected points of one cell of a posed body. */
-export function cellPoints(dim: 3 | 4, cell: number, pose: { center: V4; orient: M4 }, c: V3, d: number): { pts: V3[]; w: number } {
+/** Projected points of one cell of a posed body, and its mean w. */
+export function cellPoints(dim: 3 | 4, cell: number, pose: { center: V4; orient: M4 }, c: V3, L: number): { pts: V3[]; w: number } {
   const v4 = cellBox(dim, cell).verts.map((v) => place(pose, v));
-  return { pts: v4.map((v) => proj(v, c, d)), w: v4.reduce((s, v) => s + v[3], 0) / v4.length };
+  return { pts: v4.map((v) => proj(v, c, L)), w: v4.reduce((s, v) => s + v[3], 0) / v4.length };
 }
 
 /** Eye position of an orbit camera (for open-box faces). */
@@ -391,22 +484,23 @@ export function lightOf(eye: V3, target: V3): V3 {
   return [k(L[0]! * rx + L[1]! * ux - L[2]! * fx), k(L[1]! * uy - L[2]! * fy), k(L[0]! * rz + L[1]! * uz - L[2]! * fz)];
 }
 
-/** Gold outline of the chosen face of the cell in the room (dim 4: a square; dim 3: an edge of the resting face). */
-export function faceOutline(dim: 3 | 4, pose: { center: V4; orient: M4 }, dir: number, c: V3, d: number): V3[] {
+/** The chosen face of the cell in the room (dim 4: a square; dim 3: an edge of the resting face). It lies in
+ *  the room (w = 0), so it is drawn where it is. */
+export function faceOutline(dim: 3 | 4, pose: { center: V4; orient: M4 }, dir: number): V3[] {
   // world: the face of the resting cell on the side dir; it is the hinge of a roll in dir
   const fa = floorOf(dim), up = upOf(dim);
   const axis = fa[dir >> 1]!, sg = dir & 1 ? -1 : 1;
   const ctr = pose.center;
   const others = fa.filter((a) => a !== axis);
-  const pts: V4[] = [];
+  const pts: V3[] = [];
   const corners = others.length === 2 ? [[-1, -1], [1, -1], [1, 1], [-1, 1]] : [[-1], [1]];
   for (const k of corners) {
     const p: V4 = [ctr[0], ctr[1], ctr[2], ctr[3]];
     p[up] = 0; p[axis] = ctr[axis]! + sg * 0.5;
     others.forEach((a, j) => { p[a] = ctr[a]! + 0.5 * k[j]!; });
-    pts.push(p);
+    pts.push([p[0], p[1], p[2]]);
   }
-  return pts.map((p) => proj(p, c, d));
+  return pts;
 }
 
 /** World direction vectors for the roll directions (for pickDirection). */

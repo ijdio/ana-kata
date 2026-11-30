@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { rollDirections, startRoll } from '../src/engine/net';
 import { tesseract } from '../src/engine/polytopes';
-import { autoBook, Book, cellBox, checkNet, foldNet, isCross, place, poseOf } from '../src/plates/lib-roll';
+import { autoBook, Book, cellBox, checkNet, foldNet, foldOrder, isCross, Motion, place, poseOf, proj, stagedFold } from '../src/plates/lib-roll';
+import { roll } from '../src/engine/net';
 
 const close = (a: number[], b: number[], e = 1e-9) => a.every((x, i) => Math.abs(x - b[i]!) < e);
 
@@ -57,7 +58,76 @@ describe('print book', () => {
   });
 });
 
+describe('boxed in', () => {
+  for (const dim of [3, 4] as const) {
+    it(`dim ${dim}: a stuck body (no roll prints) always has a way back across the page, and can still finish`, () => {
+      let stuckSeen = 0;
+      for (let seed = 1; seed < (dim === 3 ? 120 : 40); seed++) {
+        const b = new Book(startRoll(dim));
+        const n = rollDirections(dim);
+        let s = seed;
+        const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+        for (let i = 0; i < 300 && !b.full; i++) {
+          const v = b.judge(Math.floor(rnd() * n));
+          if (v.kind === 'refuse') continue;
+          b.commit(v);
+          if (b.full) break;
+          expect(b.canFinish()).toBe(true);
+          const d = b.nudge();
+          expect(d).toBeGreaterThanOrEqual(0);
+          if (b.stuck) {
+            stuckSeen++;
+            expect(b.wayOut()).toBeGreaterThan(0);
+            expect(b.judge(d).kind).toBe('back');     // the nudge points back across the page, never at a refusal
+          } else expect(b.judge(d).kind).toBe('print');
+        }
+      }
+      expect(stuckSeen).toBeGreaterThan(0);
+    });
+  }
+  it('following the nudge from a stuck die prints the last face', () => {
+    for (let seed = 1; seed < 200; seed++) {
+      const b = autoBook(3, seed);
+      b.undo();                                 // five printed, resting on the fifth
+      for (let i = 0; i < 12 && !b.full; i++) b.commit(b.judge(b.nudge()));
+      expect(b.full).toBe(true);
+    }
+  });
+});
+
+describe('motion', () => {
+  it('a turn is slow enough to watch and eased at both ends', () => {
+    const st = startRoll(4), r = roll(st, 0);
+    const m = new Motion(st, r.anim, r.state, false, 2);
+    expect(m.dur).toBe(2);
+    m.t = 0.1; const early = m.a;
+    m.t = 1; expect(m.a).toBeCloseTo(0.5, 6);
+    m.t = 1.9; const late = m.a;
+    expect(early).toBeLessThan(0.01);
+    expect(late).toBeGreaterThan(0.99);
+    expect(new Motion(st, r.anim, r.state).dur).toBeGreaterThanOrEqual(1.2);
+  });
+  it('the shadow is cast from ana: further ana is drawn larger, the room is drawn where it is', () => {
+    expect(proj([0.5, 0, 0, 0], [0, 0, 0], 3)).toEqual([0.5, 0, 0]);
+    expect(proj([0.5, 0, 0, 1], [0, 0, 0], 3)[0]).toBeCloseTo(0.75, 9);
+  });
+});
+
 describe('folding a rolled net along its roll tree', () => {
+  it('staged: flat at 0, shut at 1, leaves first, one hinge at a time with no overlap', () => {
+    const b = autoBook(4, 7);
+    const order = foldOrder(b.prints, 0);
+    expect(order.length).toBe(7);
+    const f0 = stagedFold(b.prints, 0, 0).cells, f1 = stagedFold(b.prints, 0, 1).cells, ref = foldNet(b.prints, 0, 1);
+    f0.forEach((cell) => cell.forEach((v) => expect(Math.abs(v[3])).toBeLessThan(1e-12)));
+    f1.forEach((cell, i) => cell.forEach((v, k) => expect(close(v, ref[i]![k]!)).toBe(true)));
+    // a leaf goes first: no other print hangs from it
+    expect(b.prints.some((p) => p.parent === order[0])).toBe(false);
+    for (const t of [0.05, 0.3, 0.55, 0.8]) {
+      const s = stagedFold(b.prints, 0, t, 0);
+      expect(s.prog.filter((p) => p > 1e-6 && p < 1 - 1e-6).length).toBeLessThanOrEqual(1);
+    }
+  });
   const T = tesseract();
   for (let seed = 1; seed < 25; seed++) {
     it(`seed ${seed}: at t = 1 the eight cells coincide with the tesseract's cells, from every root`, () => {
