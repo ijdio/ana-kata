@@ -5,3 +5,5 @@ dist-steamos/
 coverage/
 *.log
 .DS_Store
+# drive-script screenshots written to the repo root
+/p[0-9]*.png
