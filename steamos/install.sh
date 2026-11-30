@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Install Ana Kata: copies dist/ + launcher to ~/Applications/ana-kata and adds/updates the Steam
 # shortcut "Ana Kata". Safe to rerun: it never creates a second shortcut.
-#   pnpm build && bash steamos/install.sh
+#   pnpm build && bash steamos/install.sh            installs dist/
+#   bash steamos/install.sh <dir>  or  ANA_KATA_SRC=<dir> bash steamos/install.sh   installs another build
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 DEST="$HOME/Applications/ana-kata"
 NAME="Ana Kata"
-[ -f "$ROOT/dist/index.html" ] || { echo "no dist/: run pnpm build first"; exit 1; }
+SRC="${1:-${ANA_KATA_SRC:-$ROOT/dist}}"
+[ -f "$SRC/index.html" ] || { echo "no $SRC/index.html: run pnpm build first"; exit 1; }
 mkdir -p "$DEST"
 rm -rf "$DEST/web"
-cp -r "$ROOT/dist" "$DEST/web"
+cp -r "$SRC" "$DEST/web"
 cp "$ROOT/steamos/ana-kata.sh" "$ROOT/steamos/serve.py" "$DEST/"
+rm -rf "$DEST/art"; cp -r "$ROOT/steamos/art" "$DEST/art"; cp "$ROOT/steamos/art/icon.png" "$DEST/icon.png"
 chmod +x "$DEST/ana-kata.sh"
 echo "Installed to $DEST"
 
@@ -33,6 +36,7 @@ if command -v steamui >/dev/null && steamui eval '1' >/dev/null 2>&1; then
   steamui eval "SteamClient.Apps.SetShortcutExe($ID, '\"$EXE\"')" >/dev/null
   steamui eval "SteamClient.Apps.SetShortcutStartDir($ID, '\"$DEST/\"')" >/dev/null
   steamui eval "SteamClient.Apps.SetShortcutName($ID, '$NAME')" >/dev/null || true
+  steamui eval "SteamClient.Apps.SetShortcutIcon($ID, '$DEST/icon.png')" >/dev/null || true
   echo "Shortcut ready. Look under Non-Steam in Game Mode."
 elif grep -qa "$EXE" "$HOME"/.local/share/Steam/userdata/*/config/shortcuts.vdf 2>/dev/null; then
   echo "Already in Steam (shortcuts.vdf); not adding again."

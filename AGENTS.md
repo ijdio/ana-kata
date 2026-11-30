@@ -11,7 +11,7 @@ Set (Legion Go 2) through Flatpak Google Chrome in kiosk mode, as a non-Steam sh
 ## Commands (pnpm via mise)
 - `pnpm dev | build | typecheck | test`
 - `node tools/shoot.cjs "<url-params>" out.png [waitMs]` 1920x1200 shot, exits 1 on console errors. `GPU=1` for the real GPU.
-- `pnpm build && bash steamos/install.sh` install and add/update the "Ana Kata" Steam shortcut (idempotent).
+- `pnpm build && bash steamos/install.sh [dir]` install (default `dist/`; or `ANA_KATA_SRC=<dir>`) and add/update the "Ana Kata" Steam shortcut (idempotent). `bash steamos/set-art.sh` sets library art; `node tools/art.cjs` regenerates it. Appid/gameid and device numbers: `steamos/README.md`.
 - Debug the launcher: `ANA_KATA_DEBUG=9222 ~/Applications/ana-kata/ana-kata.sh` (CDP on 127.0.0.1:9222),
   `ANA_KATA_PARAMS="k=v"` for URL params, log at `~/.local/state/ana-kata/launch.log`.
 
