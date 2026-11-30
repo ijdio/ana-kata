@@ -3,7 +3,7 @@
 // sinks to become the floor of the room, and the main view shows what the room sees: the 3D section, hatched.
 // Two insets: "what the page sees" (scene A only) and "from the side" (the page or room as a line, the solid
 // as its outline crossing it, so position along the hidden direction is seen as a place).
-import { apply, identity, rotSlerp, type M4, type V3 } from '../engine/math4';
+import { apply, identity, mul, rotSlerp, type M4, type V3 } from '../engine/math4';
 import { cube, tesseract } from '../engine/polytopes';
 import { slicePlane, sliceW, type SliceMesh } from '../engine/slice';
 import { inset, OrbitCam } from '../engine/helpers';
@@ -29,6 +29,10 @@ interface S {
   tilt: number; tiltTo: number; canTip: boolean;
   pop: number;                          // 0..1: a shape grows in when it first appears
   need: Need; above: boolean; tainted: boolean;
+  hold: number;                         // seconds a new solid stays still and deaf to the triggers
+  stopAt: boolean;                      // beat 2: the ball halts at first contact so the point can be seen
+  ret: boolean; note: number;           // a wrong pass is being undone; seconds the "tip it first" caption stays
+  detent: boolean;
   sec: Sec;
 }
 
@@ -71,7 +75,13 @@ const TESS_VERTEX: M4 = (() => {
   return Float64Array.from(rows.flat());
 })();
 
-const tessRot = (t: number): M4 => rotSlerp(identity(), TESS_VERTEX, t);
+// ... and then turned (in the room only) so that one of the octahedron's axes stands upright: it reads vertex up.
+const TESS_AIM: M4 = (() => {
+  const th = -Math.atan2(0.577, 0.816), c = Math.cos(th), s = Math.sin(th), r = identity();
+  r[5] = c; r[6] = -s; r[9] = s; r[10] = c;
+  return mul(r, TESS_VERTEX);
+})();
+const tessRot = (t: number): M4 => rotSlerp(identity(), TESS_AIM, t);
 const rot3 = (s: S): number[] => cubeRot(s.tilt);
 
 function section(s: S): Sec {
@@ -181,25 +191,26 @@ function outline(s: S): [number, number][] {
 
 // ------------------------------------------------------------------------------------------ beats
 function setShape(s: S, shape: Shape, c = START[shape]): void {
-  s.shape = shape; s.c = c; s.cv = 0; s.cTo = null; s.pop = 0; s.tilt = 0; s.tiltTo = 0;
+  s.shape = shape; s.c = c; s.cv = 0; s.cTo = null; s.pop = 0; s.tilt = 0; s.tiltTo = 0; s.hold = 1.2; s.ret = false;
 }
 /** Make sure the solid is whole and well above the page/room, ready to fall through. */
 function raise(s: S, shape: Shape, tip: boolean, need: Need): void {
   if (s.shape !== shape || s.c < SIZE[shape] + 0.1) setShape(s, shape);
   s.tiltTo = 0; if (!tip) { s.tilt = 0; }
-  s.canTip = tip; s.need = need; s.above = true; s.tainted = false;
+  s.canTip = tip; s.need = need; s.above = true; s.tainted = false; s.note = 0; s.stopAt = false;
   s.sceneTo = shape === 'hyper' || shape === 'tess' ? 1 : 0;
 }
-const lookHints = [{ key: 'ls', label: 'look' }];
 
 const plate: Plate<S> = {
   id: 'p1-flat', numeral: 'I', title: 'The Flat Country',
   epigraph: { text: 'Upward, not Northward.', by: 'Edwin Abbott, Flatland, 1884' },
 
+  close: 'A slice is true. It is never the whole thing.',
+
   init: () => ({
     cam: new OrbitCam({ yaw: -0.5, pitch: 0.5, dist: 12.5, target: [0, 0.5, 0] }),
     scene: 0, sceneTo: 0, shape: 'ball', c: START.ball, cv: 0, cTo: null, tilt: 0, tiltTo: 0, canTip: false, pop: 1,
-    need: 'none', above: true, tainted: false,
+    need: 'none', above: true, tainted: false, hold: 0, stopAt: false, ret: false, note: 0, detent: false,
     sec: { empty: true, loops: [], mesh: null, radius: 0, xlo: 0, xhi: 0, zhi: 0 },
   }),
 
@@ -207,40 +218,40 @@ const plate: Plate<S> = {
     {
       id: 'country',
       say: 'This page is a country. Whoever lives in it knows north and south, east and west, and nothing else.',
-      hints: lookHints,
-      enter: (s) => { s.cam.resetTravel(); s.sceneTo = 0; if (s.shape !== 'ball') setShape(s, 'ball'); s.canTip = false; },
+      hints: [{ key: 'ls', label: 'look', main: true }],
+      enter: (s) => { s.cam.resetTravel(); s.sceneTo = 0; s.stopAt = false; if (s.shape !== 'ball') setShape(s, 'ball'); s.canTip = false; },
       done: (s) => s.cam.travel >= 90,
     },
     {
       id: 'ball',
       say: 'A ball hangs above the page. Lower it.',
-      hints: [{ key: 'lt/rt', label: 'lower / raise' }, { key: 'ls', label: 'look' }],
-      enter: (s) => { s.sceneTo = 0; s.canTip = false; s.need = 'none'; if (s.shape !== 'ball' || s.c < SIZE.ball + 0.1) setShape(s, 'ball'); },
-      done: (s) => s.shape === 'ball' && !s.sec.empty && s.c < SIZE.ball - 0.02,
+      hints: [{ key: 'lt/rt', label: 'lower / raise', main: true }, { key: 'ls', label: 'look' }],
+      enter: (s) => { s.sceneTo = 0; s.canTip = false; s.need = 'none'; s.stopAt = true; if (s.shape !== 'ball' || s.c < SIZE.ball + 0.1) setShape(s, 'ball'); },
+      done: (s) => s.shape === 'ball' && !s.sec.empty && s.c < SIZE.ball - 0.003,
     },
     {
       id: 'arrives',
       say: 'To the page, a point has arrived from nowhere. Keep going.',
       margin: { text: '…my Circle will become smaller and smaller till it dwindles to a point and finally vanishes.', by: 'the Sphere, in *Flatland*' },
-      hints: [{ key: 'lt/rt', label: 'lower / raise' }, { key: 'ls', label: 'look' }],
+      hints: [{ key: 'lt/rt', label: 'lower / raise', main: true }, { key: 'ls', label: 'look' }],
       enter: (s) => {
-        s.sceneTo = 0; s.canTip = false; s.need = 'none'; s.above = true; s.tainted = false;
-        if (s.shape !== 'ball') setShape(s, 'ball', SIZE.ball);
-        if (s.c > SIZE.ball - 0.012) s.cTo = SIZE.ball - 0.012;
+        s.sceneTo = 0; s.canTip = false; s.need = 'none'; s.above = true; s.tainted = false; s.stopAt = false;
+        if (s.shape !== 'ball') { setShape(s, 'ball', SIZE.ball - 0.004); s.hold = 0; }
+        if (s.c > SIZE.ball - 0.004) s.c = SIZE.ball - 0.004;
       },
       done: (s) => s.shape === 'ball' && s.above && s.sec.empty && s.c < 0,
     },
     {
       id: 'cube-flat',
       say: 'A cube, flat side first. The page sees a square appear all at once, wait, and go.',
-      hints: [{ key: 'lt/rt', label: 'lower / raise' }, { key: 'ls', label: 'look' }],
+      hints: [{ key: 'lt/rt', label: 'lower / raise', main: true }, { key: 'ls', label: 'look' }],
       enter: (s) => raise(s, 'cube', false, 'flat'),
       done: (s) => s.shape === 'cube' && s.above && !s.tainted && s.sec.empty && s.c < 0,
     },
     {
       id: 'cube-corner',
       say: 'Tip it onto a corner and send it through again.',
-      hints: [{ key: 'x', label: 'tip' }, { key: 'lt/rt', label: 'lower / raise' }, { key: 'ls', label: 'look' }],
+      hints: [{ key: 'x', label: 'tip', main: true }, { key: 'lt/rt', label: 'lower / raise' }, { key: 'ls', label: 'look' }],
       enter: (s) => raise(s, 'cube', true, 'corner'),
       done: (s) => s.shape === 'cube' && s.above && !s.tainted && s.sec.empty && s.c < 0 && s.tilt > 0.97,
     },
@@ -248,60 +259,74 @@ const plate: Plate<S> = {
       id: 'leave',
       say: 'Now leave the page. This room is a country too, and something stands beside it, in a direction you cannot point to.',
       margin: { text: 'Hinton wrote *ana* and *kata* “for up and down in the fourth dimension”.' },
-      hints: [{ key: 'lt/rt', label: 'kata / ana' }, { key: 'ls', label: 'look' }],
+      hints: [{ key: 'lt/rt', label: 'kata / ana', main: true }, { key: 'ls', label: 'look' }],
       enter: (s) => raise(s, 'hyper', false, 'none'),
       done: (s) => s.shape === 'hyper' && s.above && s.sec.empty && s.c < 0,
     },
     {
       id: 'tess-flat',
       say: 'A tesseract, flat side first: a cube appears all at once, waits, and goes.',
-      hints: [{ key: 'lt/rt', label: 'kata / ana' }, { key: 'ls', label: 'look' }],
+      hints: [{ key: 'lt/rt', label: 'kata / ana', main: true }, { key: 'ls', label: 'look' }],
       enter: (s) => raise(s, 'tess', false, 'flat'),
       done: (s) => s.shape === 'tess' && s.above && !s.tainted && s.sec.empty && s.c < 0,
     },
     {
       id: 'tess-corner',
       say: 'Tip it onto a corner.',
-      hints: [{ key: 'x', label: 'tip' }, { key: 'lt/rt', label: 'kata / ana' }, { key: 'ls', label: 'look' }],
+      hints: [{ key: 'x', label: 'tip', main: true }, { key: 'lt/rt', label: 'kata / ana' }, { key: 'ls', label: 'look' }],
       enter: (s) => raise(s, 'tess', true, 'corner'),
       done: (s) => s.shape === 'tess' && s.above && !s.tainted && s.sec.empty && s.c < 0 && s.tilt > 0.97,
-    },
-    {
-      id: 'close',
-      say: 'A slice is true. It is never the whole thing.',
-      hints: [{ key: 'x', label: 'tip' }, { key: 'lt/rt', label: 'kata / ana' }, { key: 'y', label: 'rest' }, { key: 'ls', label: 'look' }],
-      enter: (s) => { s.canTip = true; s.need = 'none'; if (s.shape !== 'tess') raise(s, 'tess', true, 'none'); },
-      free: true,
-      done: () => false,
     },
   ],
 
   update(s, c) {
     const { input: i, dt } = c;
+    // Scene A keeps the eye at a three-quarter view so a section is never read from straight above.
+    s.cam.maxPitch = s.sceneTo === 0 ? Math.max(0.8, Math.min(s.cam.pitch, 1.2)) : 1.2;
+    s.cam.minPitch = s.sceneTo === 0 ? 0.2 : -0.25;
     s.cam.update(i, dt, c.still ? 0 : 0.03);
-    // Along the hidden direction: eased velocity; a beat may glide the solid to a place until the player takes over.
-    const dir = i.rt - i.lt;
-    s.cv += (dir * 0.95 - s.cv) * Math.min(1, dt * 4);
+    if (s.sceneTo === 0 && s.cam.pitch > 0.8) s.cam.pitch += (0.8 - s.cam.pitch) * Math.min(1, dt * 1.5);
+    const k = SIZE[s.shape];
+    // Along the hidden direction: eased velocity, slower where something is about to happen.
+    s.hold = Math.max(0, s.hold - dt);
+    const dir = s.hold > 0 || s.ret ? 0 : i.rt - i.lt;
+    let vm = 1;
+    if (s.shape === 'ball' || s.shape === 'hyper') vm = 0.14 + 0.86 * smooth(Math.min(Math.abs(s.c - k), Math.abs(s.c + k)) / 0.8);
+    else if (s.shape === 'tess' && s.tilt > 0.9) vm = 0.3 + 0.7 * smooth(Math.abs(s.c) / 0.2);
+    s.cv += (dir * 0.95 * vm - s.cv) * Math.min(1, dt * 4);
     if (s.cTo !== null) {
       if (Math.abs(dir) > 0.05) s.cTo = null;
-      else { s.c += (s.cTo - s.c) * Math.min(1, dt * 2.2); s.cv = 0; if (Math.abs(s.cTo - s.c) < 0.004) { s.c = s.cTo; s.cTo = null; } }
+      else { s.c += (s.cTo - s.c) * Math.min(1, dt * (s.ret ? 1.6 : 2.2)); s.cv = 0; if (Math.abs(s.cTo - s.c) < 0.004) { s.c = s.cTo; s.cTo = null; } }
     }
     s.c = Math.max(-CMAX, Math.min(CMAX, s.c + s.cv * dt));
-    if (s.canTip && i.pressed('x')) s.tiltTo = s.tiltTo > 0.5 ? 0 : 1;
-    if (i.pressed('y')) { s.tiltTo = 0; s.cTo = START[s.shape]; }
+    if (s.stopAt && s.shape === 'ball' && s.c < k - 0.004) { s.c = k - 0.004; s.cv = 0; }
+    // A soft detent at the middle of the tipped tesseract, where the section is a regular octahedron.
+    if (s.shape === 'tess' && s.tilt > 0.9 && s.hold === 0 && !s.ret) {
+      if (Math.abs(dir) < 0.05 && Math.abs(s.c) < 0.15) { s.c -= s.c * Math.min(1, dt * 3.5); s.cv = 0; }
+      if (Math.abs(s.c) < 0.02 && !s.detent) { s.detent = true; c.haptics.tick(); c.audio.tick(); }
+      if (Math.abs(s.c) > 0.08) s.detent = false;
+    }
+    if (s.hold === 0 && s.canTip && i.pressed('x')) s.tiltTo = s.tiltTo > 0.5 ? 0 : 1;
+    if (s.hold === 0 && i.pressed('y')) { s.tiltTo = 0; s.cTo = START[s.shape]; s.ret = false; }
     s.tilt += (s.tiltTo - s.tilt) * Math.min(1, dt * 2.4);
     if (Math.abs(s.tiltTo - s.tilt) < 0.0015) s.tilt = s.tiltTo;
     s.pop = Math.min(1, s.pop + dt * 0.9);
     s.scene += (s.sceneTo - s.scene) * Math.min(1, dt * 1.6);
     if (Math.abs(s.sceneTo - s.scene) < 0.002) s.scene = s.sceneTo;
 
+    const wasEmpty = s.sec.empty;
     s.sec = section(s);
+    if (wasEmpty && !s.sec.empty && (s.shape === 'ball' || s.shape === 'hyper') && s.sec.radius < 0.3 && s.c > 0) { c.haptics.tick(); c.audio.tick(); }
     // Bookkeeping for "passed through": it must start whole above, never cut at the wrong tilt, and end whole below.
     if (s.sec.empty && s.c > 0) { s.above = true; s.tainted = false; }
     if (!s.sec.empty) {
       if (s.need === 'flat' && s.tilt > 0.03) s.tainted = true;
       if (s.need === 'corner' && s.tilt < 0.97) s.tainted = true;
     }
+    // Sent through untipped: bring it gently back up instead of leaving it to stall below.
+    if (s.need === 'corner' && s.tainted && s.sec.empty && s.c < -k - 0.15 && !s.ret) { s.ret = true; s.cTo = START[s.shape]; s.note = 9; }
+    if (s.ret && s.c > k + 0.3) { s.ret = false; s.hold = 0.5; i.latch(); }
+    s.note = Math.max(0, s.note - dt);
     c.audio.ana(Math.max(-1, Math.min(1, s.c / CMAX)));
     c.audio.axis(3, s.tilt * 5);
     c.audio.axis(1, s.shape === 'tess' || s.shape === 'hyper' ? 0 : s.tilt * 3);
@@ -322,10 +347,20 @@ const plate: Plate<S> = {
       const P = PAGE;
       const corners: V3[] = [[-P, 0, -P], [P, 0, -P], [P, 0, P], [-P, 0, P]];
       for (let q = 0; q < 4; q++) ease(r, corners[q]!, corners[(q + 1) % 4]!, palette.ink, 1.5, a * 0.9);
-      ui.label('page', 'the page', a < 0.5 ? null : r.toScreen([P * 0.55, 0, P + 0.32]), 'soft');
+      ui.label('page', 'the page', a < 0.5 ? null : r.toScreen([P * 1.2, 0, -P * 0.25]), 'soft');
       if (!inB) {
         const segs = s.shape === 'ball' ? ballSegs(k * sc, s.c) : cubeSegs(s, sc);
         drawSplit(r, segs, 1.5, a, true);
+        // its shadow straight down on the page, and a dotted plumb line: height is a place
+        if (s.c > 0.05) {
+          const cx = 0, tri: number[] = [];
+          const loop: [number, number][] = s.shape === 'ball'
+            ? Array.from({ length: 32 }, (_, j) => [Math.cos((j / 32) * 6.2832) * k * sc, Math.sin((j / 32) * 6.2832) * k * sc] as [number, number])
+            : hull(CUBE.verts.map((v) => { const R = rot3(s); return [(R[0]! * v[0] + R[1]! * v[1] + R[2]! * v[2]) * SIZE.cube * sc, (R[6]! * v[0] + R[7]! * v[1] + R[8]! * v[2]) * SIZE.cube * sc] as [number, number]; }));
+          for (let j = 0; j < loop.length; j++) { const p = loop[j]!, q = loop[(j + 1) % loop.length]!; tri.push(cx, 0.002, 0, q[0], 0.002, q[1], p[0], 0.002, p[1]); }
+          if (!sec.empty) { /* the inked section already stands there */ } else r.mesh(tri, null, { color: palette.wash, wash: true });
+          r.line([0, 0.004, 0], [0, Math.max(0, s.c - k * 0.2), 0], { color: withAlpha(palette.inkSoft, 0.35 * a), width: 1, dash: 5 });
+        }
       }
       if (!sec.empty && !inB && a > 0.5) {
         let tri: number[] = [];
@@ -343,27 +378,41 @@ const plate: Plate<S> = {
             ring.push(p[0], 0.004, p[1], q[0], 0.004, q[1]);
           }
         }
-        const nrm = new Float32Array(tri.length); for (let j = 1; j < nrm.length; j += 3) nrm[j] = 1;
+        // lit as if turned toward the eye, so the inked section reads as dark as it does top-down in the inset
+        const ev = r.eye, el = Math.hypot(ev[0], ev[1], ev[2]) || 1;
+        const nrm = new Float32Array(tri.length); for (let j = 0; j < nrm.length; j += 3) { nrm[j] = ev[0] / el; nrm[j + 1] = ev[1] / el; nrm[j + 2] = ev[2] / el; }
         r.mesh(tri, nrm, { color: palette.ink, hatch: true });
         r.lines(ring, { color: palette.ink, width: 2.6 });
-        if (s.shape === 'ball' && sec.radius < 0.1) r.dot([0, 0.004, 0], 4, palette.ink);
+        if (s.shape === 'ball' && sec.radius < 0.6) r.dot([0, 0.006, 0], 6, withAlpha(palette.gold, 1 - sec.radius / 0.8));
       }
     }
 
     // ---- scene B: what the room sees
+    const nc = sec.mesh ? new Set(Array.from(sec.mesh.cell)).size : 0;
+    const octa = s.shape === 'tess' && s.tilt > 0.97 && nc === 8 && Math.abs(s.c) < 0.04 * k;
     if (inB && t > 0.3) {
+      if (sec.empty) {
+        // nothing is cut yet: a faint ghost of where the solid stands, ana above (vermilion) or kata below (blue)
+        const ga = 0.22 * t * (s.hold > 0 || s.c > 0 ? 1 : 1);
+        const gc = s.c > 0 ? palette.ana : palette.kata;
+        const g: number[] = [];
+        if (s.shape === 'hyper') g.push(...ballSegs(k * sc, 0));
+        else { const R = 0.62 * k; for (const [i, j] of CUBE.edges) { const a = CUBE.verts[i]!, b = CUBE.verts[j]!; g.push(a[0] * R, a[1] * R, a[2] * R, b[0] * R, b[1] * R, b[2] * R); } }
+        r.lines(g, { color: withAlpha(gc, ga), width: 1.2, dash: s.c > 0 ? undefined : 5 });
+      }
       if (sec.mesh) {
         const m = sec.mesh, p = new Float32Array(m.positions.length);
         for (let j = 0; j < p.length; j++) p[j] = m.positions[j]! * k;
-        r.mesh(p, m.normals, { color: palette.ink, hatch: true });
+        r.mesh(p, m.normals, { color: palette.ink, hatch: true, anchor: 'world' });
         const e = new Float32Array(m.edges.length); for (let j = 0; j < e.length; j++) e[j] = m.edges[j]! * k;
-        r.lines(e, { color: palette.ink, width: 1.6, occlude: true });
+        r.lines(e, { color: octa ? palette.gold : palette.ink, width: octa ? 2.4 : 1.6, occlude: true });
         const fl = new Float32Array(p.length);
         for (let j = 0; j < p.length; j += 3) { fl[j] = p[j]! + 0.25; fl[j + 1] = ROOM_Y + 0.003; fl[j + 2] = p[j + 2]! + 0.2; }
         r.mesh(fl, null, { color: palette.wash, wash: true });
       } else if (s.shape === 'hyper' && !sec.empty) {
         const b = ballMesh(sec.radius, [0, 0, 0]);
         r.mesh(b.positions, b.normals, { color: palette.ink, hatch: true });
+        if (sec.radius < 0.6) r.dot([0, 0, 0], 6, withAlpha(palette.gold, 1 - sec.radius / 0.8));
         const fl = new Float32Array(b.positions.length);
         for (let j = 0; j < fl.length; j += 3) { fl[j] = b.positions[j]! + 0.25; fl[j + 1] = ROOM_Y + 0.003 + (b.positions[j + 1]! * 0.02); fl[j + 2] = b.positions[j + 2]! + 0.2; }
         // a flat wash disc on the floor for the shadow of the ball
@@ -371,12 +420,14 @@ const plate: Plate<S> = {
         for (let j = 0; j < n; j++) { const u = (j / n) * 6.2832, v = ((j + 1) / n) * 6.2832; d.push(0.25, ROOM_Y + 0.003, 0.2, 0.25 + Math.cos(v) * sec.radius, ROOM_Y + 0.003, 0.2 + Math.sin(v) * sec.radius, 0.25 + Math.cos(u) * sec.radius, ROOM_Y + 0.003, 0.2 + Math.sin(u) * sec.radius); }
         r.mesh(d, null, { color: palette.wash, wash: true });
       }
-      if (t > 0.9) ui.label('room', 'what the room sees', [innerWidth * 0.5, 110], 'soft');
     }
 
     // ---- names for what is seen (only when the section is clearly one thing)
     if (!sec.empty) {
-      const pos = (dx: number): [number, number] | null => { const q = inB ? r.toScreen([0, 0, 0]) : r.toScreen([sec.xhi, 0.05, 0]); return q ? [q[0] + dx, q[1] - (inB ? 40 : 0)] : null; };
+      let top = 0;
+      if (sec.mesh) for (let j = 1; j < sec.mesh.positions.length; j += 3) top = Math.max(top, sec.mesh.positions[j]! * k);
+      else top = sec.radius;
+      const pos = (dx: number): [number, number] | null => { const q = inB ? r.toScreen([0, top + 0.45, 0]) : r.toScreen([sec.xhi, 0.05, 0]); return q ? [q[0] + dx, q[1]] : null; };
       let name = '', cap = '', tone: 'ink' | 'gold' = 'ink';
       if (s.shape === 'ball') name = sec.radius < 0.12 ? 'a point' : 'a circle';
       else if (s.shape === 'hyper') name = sec.radius < 0.12 ? 'a point' : 'a ball';
@@ -386,24 +437,24 @@ const plate: Plate<S> = {
         else if (s.tilt > 0.97 && n === 3) name = 'a triangle';
         else if (s.tilt > 0.97 && n === 6) { name = 'a hexagon'; cap = 'No face of a cube is a hexagon.'; tone = 'gold'; }
       } else {
-        const nc = sec.mesh ? new Set(Array.from(sec.mesh.cell)).size : 0;
         const nt = sec.mesh ? sec.mesh.positions.length / 9 : 0;
         if (s.tilt < 0.03 && nt > 0) name = 'a cube';
         else if (s.tilt > 0.97) {
           // count the cell families: 4 triangles = tetrahedron; 8 faces (4 tri + 4 hex) = truncated; 8 triangles = octahedron
           if (nc === 4 && nt <= 4) name = 'a tetrahedron';
-          else if (nc === 8 && Math.abs(s.c) < 0.12 * k) { name = 'an octahedron'; cap = 'No cell of a tesseract is an octahedron.'; tone = 'gold'; }
-          else if (nc >= 4) name = 'a truncated tetrahedron';
+          else if (octa) { name = 'an octahedron'; cap = 'No cell of a tesseract is an octahedron.'; tone = 'gold'; }
+          else if (nc >= 4 && !octa) name = 'a truncated tetrahedron';
         }
       }
-      const p = pos(inB ? 430 : 210);
+      const p = pos(inB ? 0 : cap ? 270 : 210);
       ui.label('sec', name, name ? p : null, tone);
-      if (cap && p) ui.label('cap', cap, [p[0], p[1] + 26], 'gold'); else ui.label('cap', '', null);
-    }
+      if (cap && p) ui.label('cap', cap, [p[0], p[1] + 26], 'soft'); else ui.label('cap', '', null);
+    } else { ui.label('sec', '', null); ui.label('cap', '', null); }
+    if (s.note > 0 && s.need === 'corner' && s.tilt < 0.5) { const q = r.toScreen([2.0, inB ? 0.3 : Math.max(s.c, k), 0]); ui.label('tipcap', '*tip it first: X*', q, 'soft'); } else ui.label('tipcap', '', null);
 
     // ---- inset: what the page sees (scene A only)
     if (a > 0.99) {
-      inset(r, ui, 'page', [0.03, 0.06, 0.14, 0.224], 'what the page sees', { yaw: 0, pitch: 1.5, dist: 8.4, fov: 30 }, () => {
+      inset(r, ui, 'page', [0.03, 0.105, 0.14, 0.224], 'what the page sees', { yaw: 0, pitch: 1.5707, dist: 8.4, fov: 30 }, () => {
         const P = 1.95;
         const co: V3[] = [[-P, 0, -P], [P, 0, -P], [P, 0, P], [-P, 0, P]];
         for (let q = 0; q < 4; q++) r.line(co[q]!, co[(q + 1) % 4]!, { color: palette.inkSoft, width: 1.2, flat: true });
@@ -419,13 +470,14 @@ const plate: Plate<S> = {
           ring.push(p[0], 0, p[1], q[0], 0, q[1]);
         }
         const nrm = new Float32Array(tri.length); for (let j = 1; j < nrm.length; j += 3) nrm[j] = 1;
-        r.mesh(tri, nrm, { color: palette.ink, hatch: true });
+        r.mesh(tri, nrm, { color: palette.ink, hatch: true, anchor: 'world' });
         r.lines(ring, { color: palette.ink, width: 2.4, flat: true });
+        if (s.shape === 'ball' && sec.radius < 0.6) r.dot([0, 0, 0], 6, withAlpha(palette.gold, 1 - sec.radius / 0.8));
       });
     } else ui.frame('page', null);
 
     // ---- inset: from the side. The page (or room) is a line; the solid is its outline crossing it.
-    inset(r, ui, 'side', [0.2, 0.06, 0.085, 0.46], t > 0.5 ? 'from the side: where it stands, not when' : 'from the side',
+    inset(r, ui, 'side', [0.2, 0.105, 0.085, 0.46], t > 0.5 ? 'from the side: where it stands, not when' : 'from the side',
       { yaw: 0, pitch: 0, dist: 16, fov: 30, target: [0, 0, 0] }, () => {
         const H = outline(s);
         const loop: number[] = [];
@@ -436,12 +488,12 @@ const plate: Plate<S> = {
         const top = inB ? 'ana' : 'up', bot = inB ? 'kata' : 'down';
         ui.label('side-top', top, r.toScreen([0, 3.6, 0]), inB ? 'ana' : 'soft');
         ui.label('side-bot', bot, r.toScreen([0, -3.6, 0]), inB ? 'kata' : 'soft');
-        const e = r.toScreen([0.95, 0, 0]);
-        ui.label('side-line', inB ? 'the room' : 'the page', e ? [e[0] + 54, e[1]] : null, 'soft');
+        const e = r.toScreen([0, Math.max(-3, Math.min(0, ...H.map((q) => q[1])) - 0.5), 0]);
+        ui.label('side-line', inB ? 'the room' : 'the page', e, 'soft');
       });
   },
 
-  debug: (s) => ({ shape: s.shape, c: +s.c.toFixed(2), tilt: +s.tilt.toFixed(2), above: s.above, tainted: s.tainted, empty: s.sec.empty, travel: Math.round(s.cam.travel), scene: +s.scene.toFixed(2) }),
+  debug: (s) => ({ hold: +s.hold.toFixed(2), ret: s.ret, octa: s.shape === 'tess' && s.tilt > 0.97 && !s.sec.empty && Math.abs(s.c) < 0.04 * SIZE.tess, shape: s.shape, c: +s.c.toFixed(2), tilt: +s.tilt.toFixed(2), above: s.above, tainted: s.tainted, empty: s.sec.empty, travel: Math.round(s.cam.travel), scene: +s.scene.toFixed(2) }),
 };
 
 export default plate;
