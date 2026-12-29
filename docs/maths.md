@@ -22,7 +22,7 @@ All pure, no DOM. Matrices are row-major `Float64Array(16)` acting on column vec
 - `sliceW(p, rot, w0)` -> `{positions, normals, edges, cell}`. Cuts `rot * verts` with w = w0; output xyz are the rotated xyz.
   Triangles wind counter-clockwise seen from outside; `normals` outward; `cell[i]` is the cell index of triangle i; `edges` are outline segments (xyz pairs), one per cut 2-face.
   Vertices within 1e-9 of the plane count as w >= w0 (no flicker, watertight). If the polytope only touches the plane the result is empty (all arrays length 0).
-  Returned arrays are fresh copies, safe to keep. Measured: 120-cell 0.06 ms, 600-cell 0.11 ms per call on Set.
+  Returned arrays are fresh copies, safe to keep. Measured: 120-cell 0.06 ms, 600-cell 0.11 ms per call on a Legion Go 2.
 - `slicePlane(solid, rot3, h)` -> `{loops}`; rot3 is an M4 whose upper-left 3x3 rotates xyz. Loops of `[x,z]`, counter-clockwise (positive area); empty at a tangent plane.
 - `sphereSliceRadius(R, w0)`.
 

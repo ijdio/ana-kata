@@ -4,7 +4,7 @@
 const { chromium } = require('playwright');
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path');
 const root = path.resolve(__dirname, '../..'), dist = path.join(root, 'dist');
-const OUT = process.argv[2] || '/tmp/claude-1000/-home-deck-Dev/1e8fa9ab-2c08-52c1-9299-7ab9aafcf89d/scratchpad/fix-p12';
+const OUT = process.argv[2] || path.join(require('node:os').tmpdir(), 'ana-kata-p12');
 fs.mkdirSync(OUT, { recursive: true });
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.json': 'application/json' };
 const fails = [];

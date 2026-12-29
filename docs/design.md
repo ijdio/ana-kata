@@ -1,7 +1,7 @@
 # Ana Kata: design brief
 
 Seven interactive "plates" on seeing the fourth dimension. A quiet, artsy, 20–30 minute piece for a
-gamepad on Set (1920×1200), in Game Mode. Original work; it clones no existing game.
+gamepad on a Legion Go 2 (1920×1200), in Game Mode. Original work; it clones no existing game.
 Research behind it: `research/` (read the file for your area before building).
 
 ## Art direction: "Plate"

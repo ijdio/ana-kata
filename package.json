@@ -1,7 +1,11 @@
 {
   "name": "ana-kata",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "description": "A quiet game in seven plates about seeing the fourth dimension",
+  "license": "MIT",
+  "homepage": "https://ijdio.github.io/ana-kata/",
+  "repository": "github:ijdio/ana-kata",
   "type": "module",
   "scripts": {
     "dev": "vite",

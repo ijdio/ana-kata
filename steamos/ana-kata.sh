@@ -20,7 +20,7 @@ echo "=== $(date -Is) launch, params='$EXTRA' debug='${ANA_KATA_DEBUG:-}'"
 
 BROWSER=()
 PROFILE_BASE=""
-# --filesystem=/run/udev:ro: without it the Flatpak's Gamepad API sees no controller (verified on Set).
+# --filesystem=/run/udev:ro: without it the Flatpak's Gamepad API sees no controller (verified on a Legion Go 2).
 if flatpak info com.google.Chrome >/dev/null 2>&1; then
   BROWSER=(flatpak run --filesystem=/run/udev:ro com.google.Chrome)
   PROFILE_BASE="$HOME/.var/app/com.google.Chrome"

@@ -29,6 +29,8 @@ export class Input {
   private cur = new Set<Button>();
   private prev = new Set<Button>();
   private keys = new Set<string>();
+  /** Keys pressed since the last update, so a tap shorter than one frame still counts. */
+  private tapped = new Set<string>();
   private keyAxes = { lx: 0, ly: 0, rx: 0, ry: 0, lt: 0, rt: 0 };
   private inj: InputInject = {};
   private injDown = new Set<Button>();
@@ -43,13 +45,14 @@ export class Input {
       if (KEY_BUTTON[e.code] || KEY_AXES.has(e.code)) e.preventDefault();
       this.keys.add(e.code); this.first();
       if (!e.repeat) {
+        this.tapped.add(e.code);
         const now = performance.now();
         this.keyTaps = this.keyTaps.filter((t) => now - t < 5000); this.keyTaps.push(now);
         if (this.keyTaps.length >= 2) this.device = 'keys';
       }
     });
     target.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    target.addEventListener('blur', () => this.keys.clear());
+    target.addEventListener('blur', () => { this.keys.clear(); this.tapped.clear(); });
     target.addEventListener('pointerdown', () => this.first());
   }
 
@@ -85,7 +88,8 @@ export class Input {
     ka.lx += (tgt('KeyA', 'KeyD') - ka.lx) * rate; ka.ly += (tgt('KeyS', 'KeyW') - ka.ly) * rate;
     ka.rx += (tgt('ArrowLeft', 'ArrowRight') - ka.rx) * rate; ka.ry += (tgt('ArrowDown', 'ArrowUp') - ka.ry) * rate;
     ka.lt += ((k.has('KeyQ') ? 1 : 0) - ka.lt) * rate; ka.rt += ((k.has('KeyE') ? 1 : 0) - ka.rt) * rate;
-    for (const code of k) { const b = KEY_BUTTON[code]; if (b) this.cur.add(b); }
+    for (const code of [...k, ...this.tapped]) { const b = KEY_BUTTON[code]; if (b) this.cur.add(b); }
+    this.tapped.clear();
     let lx = ka.lx, ly = ka.ly, rx = ka.rx, ry = ka.ry, lt = ka.lt, rt = ka.rt;
 
     // gamepads: merge every connected standard pad
